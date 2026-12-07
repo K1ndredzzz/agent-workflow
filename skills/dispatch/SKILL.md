@@ -25,11 +25,11 @@ Run from the target repository root (or pass `--repo /path/to/repo`):
 | Intent | Command |
 | :--- | :--- |
 | Preflight environment, rubrics & repo checks | `agent-dispatch doctor [--project ...]` |
-| Run one Linear ticket (one initial attempt, default two rework rounds, configurable from zero to five) | `agent-dispatch run <ID> [--worker ...] [--reviewer ...] [--verify-cmd "..."] [--setup-cmd "..."] [--max-rework 2] [--worker-timeout 1800] [--review-timeout 900] [--fresh] [--force-rerun] [--skip-baseline] [--allow-branch-only]` |
+| Run one Linear ticket (one initial attempt, default two rework rounds, configurable from zero to five) | `agent-dispatch run <ID> [--worker ...] [--reviewer ...] [--verify-cmd "..."] [--setup-cmd "..."] [--max-rework 2] [--worker-timeout 1800] [--review-timeout 1200] [--fresh] [--force-rerun] [--skip-baseline] [--allow-branch-only]` |
 | Reconcile an interrupted claim or publish, or verify completed delivery read-only | `agent-dispatch resume <ID>` |
 | Run one conflict-free wave of ready unblocked `Todo` + `agent-ready` tickets | `agent-dispatch frontier [--max-parallel 2] [--limit N] [--worker ...] [--reviewer ...]` |
 | Run the current unblocked frontier wave of a Parent Spec | `agent-dispatch spec <PARENT_ID> [--max-parallel 2] [--limit N] [--worker ...] [--reviewer ...]` |
-| Standalone heterogeneous review (Standards; add `--issue <ID>` for Spec) | `agent-dispatch review [--base origin/main] [--issue <ID>] [--reviewer ...] [--review-timeout 900]` |
+| Standalone heterogeneous review (Standards; add `--issue <ID>` for Spec) | `agent-dispatch review [--base origin/main] [--issue <ID>] [--reviewer ...] [--review-timeout 1200]` |
 | Show Linear frontier, blocked tickets, locks (`locked`/`unlocked`/`unknown`), and worktrees | `agent-dispatch status` |
 | Prune merged, clean, ownership-verified unlocked worktrees (`--all` **force-deletes** unmerged dirty worktrees owned by this repo!) | `agent-dispatch cleanup [--all]` |
 

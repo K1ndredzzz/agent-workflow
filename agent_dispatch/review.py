@@ -418,7 +418,7 @@ def run_two_axis_review(
     prior_findings: dict[str, list[str]] | None = None,
     pr_feedback: str | None = None,
     trace_sink: list[dict[str, Any]] | None = None,
-    review_timeout: int = 900,
+    review_timeout: int = 1200,
     block_added_secrets: bool = False,
     setup_files: dict[str, tuple[int, int, int, int]] | None = None,
 ) -> dict[str, Any]:

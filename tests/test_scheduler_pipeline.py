@@ -58,6 +58,12 @@ class TestCLI(IsolatedDispatchCase):
                 self.assertEqual(error["status"], "error")
                 self.assertIn("Not inside a git repository", error["error"])
 
+    def test_default_review_timeout_is_1200_seconds(self) -> None:
+        parser = cli._build_parser()
+        for argv in (["run", "TST-1"], ["frontier"], ["spec", "TST-1"], ["review"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(parser.parse_args(argv).review_timeout, 1200)
+
     def test_routes_each_subcommand(self) -> None:
         repo = self.sandbox / "demo-repo"
         repo.mkdir()

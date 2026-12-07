@@ -68,7 +68,7 @@ def execute_ticket(
     verify_timeout: int,
     setup_timeout: int,
     worker_timeout: int = 1800,
-    review_timeout: int = 900,
+    review_timeout: int = 1200,
     no_push: bool,
     allow_no_verify: bool,
     allow_gate_edits: bool,

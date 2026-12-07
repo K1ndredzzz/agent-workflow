@@ -38,7 +38,7 @@ def add_exec_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--verify-timeout", type=_positive_int, default=900, help="Verify timeout seconds (default: 900)")
     p.add_argument("--setup-timeout", type=_positive_int, default=600, help="Bootstrap timeout seconds (default: 600)")
     p.add_argument("--worker-timeout", type=_positive_int, default=1800, help="Worker harness timeout seconds (default: 1800)")
-    p.add_argument("--review-timeout", type=_positive_int, default=900, help="Review harness timeout seconds (default: 900)")
+    p.add_argument("--review-timeout", type=_positive_int, default=1200, help="Review harness timeout seconds (default: 1200)")
     p.add_argument("--no-push", action="store_true", help="Local dry run: skip Linear mutations, push, and PR")
     p.add_argument("--allow-no-verify", action="store_true", help="Allow passing when no verify command is detected")
     p.add_argument("--allow-gate-edits", action="store_true", help="Allow worker edits to protected gate/policy files")
@@ -88,7 +88,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--base", default=None, help="Base ref to diff against (default: origin/<default>)")
     p_rev.add_argument("--issue", default=None, help="Optional Linear issue ID for Spec axis")
     p_rev.add_argument("--reviewer", default="agy:neon", help="Reviewer harness spec (default: agy:neon)")
-    p_rev.add_argument("--review-timeout", type=_positive_int, default=900, help="Review harness timeout seconds (default: 900)")
+    p_rev.add_argument("--review-timeout", type=_positive_int, default=1200, help="Review harness timeout seconds (default: 1200)")
     p_rev.set_defaults(func=commands.cmd_review)
 
     p_stat = sub.add_parser("status", help="Inspect Linear frontier, zombie runs, locks, and worktrees")
