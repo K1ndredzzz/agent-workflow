@@ -1,4 +1,4 @@
-"""Harness selection, headless execution, and protocol validation."""
+"""Headless Harness execution and protocol validation."""
 
 from __future__ import annotations
 
@@ -16,72 +16,9 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from agent_dispatch import config
+from agent_dispatch.models import HarnessSpec, default_reviewer_for, parse_harness_spec
 from agent_dispatch.process import atomic_write_text, find_harness_binary, log, run_cmd
 from agent_dispatch.secrets import redact_data, redact_secrets, safe_json
-
-
-@dataclass(frozen=True)
-class HarnessSpec:
-    harness: str
-    model: str
-    effort: str
-
-    @property
-    def label(self) -> str:
-        return f"{self.harness}:{self.model}@{self.effort}" if self.effort else f"{self.harness}:{self.model}"
-
-    @property
-    def vendor(self) -> str:
-        m = self.model.lower()
-        if "gemini" in m or self.harness == "agy":
-            return "google"
-        if "gpt" in m or self.harness == "codex":
-            return "openai"
-        return self.harness
-
-
-def parse_harness_spec(raw: str) -> HarnessSpec:
-    raw = raw.strip()
-    effort = ""
-    if "@" in raw:
-        raw, effort = raw.rsplit("@", 1)
-        effort = effort.strip().lower()
-    if ":" in raw:
-        harness, model_key = raw.split(":", 1)
-    else:
-        harness, model_key = raw, ""
-    harness = harness.lower().strip()
-    model_key = model_key.strip()
-    if harness not in config.HARNESS_ALIASES:
-        raise ValueError(f"Unsupported harness '{harness}'. Choose from: {', '.join(config.HARNESS_ALIASES)}")
-    model = config.HARNESS_ALIASES[harness].get(model_key, model_key)
-
-    if harness == "agy":
-        if model not in config.HARNESS_ALIASES[harness].values():
-            raise ValueError("Unsupported Gemini 4 model or tier")
-        if effort:
-            base = re.sub(r"-(low|medium|high|xhigh)$", "", model)
-            tier = "medium" if effort == "med" else effort
-            model = f"{base}-{tier}"
-            effort = ""
-            if model not in config.HARNESS_ALIASES[harness].values():
-                raise ValueError("Unsupported Gemini 4 model or tier")
-    else:
-        if harness in ("opencode", "pi") and "/" not in model:
-            model = f"sub2api/{model}"
-        if model not in config.HARNESS_ALIASES[harness].values():
-            raise ValueError("Unsupported GPT model for this harness")
-        if effort and effort not in ("low", "medium", "high", "xhigh"):
-            raise ValueError("Unsupported GPT reasoning effort")
-        if not effort:
-            effort = "xhigh"
-    return HarnessSpec(harness=harness, model=model, effort=effort)
-
-
-def default_reviewer_for(worker: HarnessSpec) -> HarnessSpec:
-    if worker.vendor == "openai":
-        return parse_harness_spec("agy:neon")
-    return parse_harness_spec("codex:sol@xhigh")
 
 
 def extract_json_object(text: str) -> dict[str, Any]:
@@ -349,14 +286,16 @@ class _HarnessRun:
             executable, "exec",
             "-C", str(self.worktree),
             "-m", self.spec.model,
-            "-c", f'model_reasoning_effort="{self.spec.effort}"',
             "-c", 'approval_policy="never"',
             "-c", f'projects={{{wt_key}={{trust_level="trusted"}}}}',
             "-c", "mcp_servers.linear.enabled=false",
             "--sandbox", sandbox,
             "--output-schema", str(schema_file),
-            "--json", "-",
+            "--json",
         ]
+        if self.spec.effort:
+            cmd += ["-c", f"model_reasoning_effort={json.dumps(self.spec.effort, ensure_ascii=False)}"]
+        cmd.append("-")
         res = self._run(cmd, stdin_text=prompt_text, env_role="codex")
         self.trace["returncode"] = res.returncode
         self._record_session(_find_session_id("codex", res.stdout + "\n" + res.stderr))
@@ -375,6 +314,8 @@ class _HarnessRun:
             "--output-format", "json",
             "--json-schema", str(schema_file),
         ]
+        if self.spec.effort:
+            cmd += ["--effort", self.spec.effort]
         if self.read_only:
             # Keep slash expansion enabled ONLY so --mode plan actually takes effect (prompt has no leading /cmd)
             cmd += ["--mode", "plan"]
@@ -419,11 +360,12 @@ class _HarnessRun:
         cmd = [
             executable, "run",
             "-m", self.spec.model,
-            "--variant", self.spec.effort,
             "--dir", str(self.worktree),
             "--format", "json",
             "--title", self.role_name,
         ]
+        if self.spec.effort:
+            cmd += ["--variant", self.spec.effort]
         if self.read_only:
             cmd += ["--agent", "plan"]
         else:
@@ -446,12 +388,13 @@ class _HarnessRun:
             f"Read and execute all instructions in {prompt_file}. "
             f"End your final message with ONLY a valid JSON object matching:\n{json.dumps(schema)}"
         )
+        model_arg = f"{self.spec.model}:{self.spec.effort}" if self.spec.effort else self.spec.model
         cmd = [
             executable, "-p", "--offline",
             "--mode", "json",
             "--name", self.role_name,
             "--session-dir", str(archive.parent),
-            "--model", f"{self.spec.model}:{self.spec.effort}",
+            "--model", model_arg,
         ]
         if self.read_only:
             cmd += ["--tools", "read,grep,find,ls"]

@@ -16,7 +16,7 @@ from unittest import mock
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent_dispatch import config, git_ops, harness, process
+from agent_dispatch import config, git_ops, harness, models, process
 from tests.helpers import IsolatedDispatchCase, WORKFLOW_ROOT, _git, _write_exec
 
 PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
@@ -114,6 +114,18 @@ class TestProcessRuntime(IsolatedDispatchCase):
                 self.assertNotIn("LINEAR_API_KEY", codex_env)
                 self.assertNotIn("GH_TOKEN", codex_env)
                 self.assertNotIn("SSH_AUTH_SOCK", codex_env)
+
+    def test_codex_host_session_is_stripped_from_child_roles(self) -> None:
+        session = {"CODEX_THREAD_ID": "parent-thread", "CODEX_SANDBOX": "1", "CODEX_CI": "1"}
+        key = "synthetic-codex-model-credential"
+        with mock.patch.dict(os.environ, {**session, "CODEX_SUB2API_API_KEY": key}):
+            for role in ("child", "codex"):
+                with self.subTest(role=role):
+                    env = process.build_child_env(role=role)
+                    self.assertFalse(session.keys() & env.keys())
+                    self.assertEqual(env.get("CODEX_SUB2API_API_KEY"), key if role == "codex" else None)
+            orchestrator = process.build_child_env(role="orchestrator")
+            self.assertEqual({name: orchestrator[name] for name in session}, session)
 
     def test_redacted_log_json_truncated_pem_does_not_drop_subsequent_lines(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -335,16 +347,128 @@ class TestGitOps(IsolatedDispatchCase):
             self.assertEqual(git_ops.check_dirty_docs_in_main_repo(repo, "main"), [])
 
 
+class TestModelDiscovery(IsolatedDispatchCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.codex_home = self.sandbox / "codex"
+        self.codex_home.mkdir()
+        self.bin = self.sandbox / "bin"
+        self.bin.mkdir()
+        self.enterContext(mock.patch.dict(os.environ, {"CODEX_HOME": str(self.codex_home), "PATH": str(self.bin)}))
+
+    def write_catalog(self, name: str, output: str, *, exit_code: int = 0) -> None:
+        _write_exec(self.bin / name, f"#!{sys.executable}\nprint({output!r})\nraise SystemExit({exit_code})\n")
+
+    def test_codex_cache_ranks_priority_then_descending_numeric_version(self) -> None:
+        rows = [
+            {"slug": "gpt-6.9-sol", "priority": 2},
+            {"slug": "gpt-6.10-astra", "priority": 2},
+            {"slug": "gpt-6.10.1-astra", "priority": 2},
+            {"slug": "gpt-5.9-sol", "priority": 1},
+            {"slug": "gpt-8.1-astra", "priority": 0},
+            {"slug": "gpt-8.0-sol"},
+            {"slug": "gpt-99-sol-reserve", "priority": 1},
+            {"slug": "claude-opus-5-5", "priority": 1},
+            {"slug": "gpt-99-astra", "visibility": "hidden", "priority": 1},
+        ]
+        cache = self.codex_home / "models_cache.json"
+        cache.write_text(json.dumps({"models": [{"visibility": "list", **row} for row in rows]}))
+        self.assertEqual(models.discover_gpt_models(), (
+            "gpt-5.9-sol", "gpt-6.10.1-astra", "gpt-6.10-astra", "gpt-6.9-sol",
+            "gpt-8.1-astra", "gpt-8.0-sol",
+        ))
+
+    def test_missing_and_corrupt_cache_use_cli_catalogs_then_static_fallback(self) -> None:
+        self.write_catalog("opencode", "sub2api/gpt-7.9-sol\nsub2api/gpt-99-astra-reserve")
+        self.write_catalog("pi", "provider  model             context  max-out  thinking  images\n"
+                                "sub2api   gpt-7.12-astra   128K     32K      yes       yes\n"
+                                "sub2api   gpt-7.9-sol      128K     32K      yes       yes")
+        expected = ("gpt-7.12-astra", "gpt-7.9-sol")
+        self.assertEqual(models.discover_gpt_models(), expected)
+        (self.codex_home / "models_cache.json").write_bytes(b"\xffbad JSON")
+        self.assertEqual(models.discover_gpt_models(), expected)
+        self.write_catalog("opencode", "sub2api/gpt-99-astra", exit_code=1)
+        (self.bin / "pi").unlink()
+        self.assertEqual(models.discover_gpt_models(), ("gpt-6.3-astra", "gpt-6.2-sol"))
+
+    def test_inventory_redacts_catalogs_and_reports_resolved_defaults(self) -> None:
+        self.write_catalog("agy", "gemini-4-neon-xhigh\nclaude-opus-5-5-high")
+        secret = "synthetic" + "-catalog-credential"
+        self.write_catalog("opencode", f"sub2api/gpt-7.9-sol\nother/{secret}")
+        self.write_catalog("pi", "sub2api gpt-7.12-astra 128K 32K yes yes")
+        with mock.patch.dict(os.environ, {"TEST_API_KEY": secret}):
+            inventory = models.discover_models()
+        self.assertEqual(inventory, {
+            "codex": [],
+            "agy": ["gemini-4-neon-xhigh", "claude-opus-5-5-high"],
+            "opencode": ["sub2api/gpt-7.9-sol", "other/<REDACTED_SECRET>"],
+            "pi": ["sub2api/gpt-7.12-astra"],
+            "default_worker": "codex:gpt-7.12-astra@xhigh",
+            "default_reviewer": "codex:gpt-7.9-sol@xhigh",
+        })
+
+    def test_inventory_ignores_a_timed_out_probe(self) -> None:
+        _write_exec(self.bin / "agy", f"#!{sys.executable}\nimport time\ntime.sleep(10)\n")
+        self.assertEqual(models.discover_models()["agy"], [])
+
+    def test_inventory_ignores_pi_no_models_diagnostic(self) -> None:
+        self.write_catalog("pi", "No models available. Use /login to log into a provider via OAuth or API key. See:\n"
+                                 "  /opt/pi/docs/providers.md")
+        self.assertEqual(models.discover_models()["pi"], [])
+
+    def test_default_resolution_uses_explicit_then_environment_then_catalog(self) -> None:
+        cache = self.codex_home / "models_cache.json"
+        cache.write_text(json.dumps({"models": [
+            {"visibility": "list", "slug": "gpt-7.2-astra", "priority": 1},
+            {"visibility": "list", "slug": "gpt-7.1-sol", "priority": 2},
+        ]}))
+        worker = models.resolve_worker_spec()
+        self.assertEqual(worker.label, "codex:gpt-7.2-astra@xhigh")
+        self.assertEqual(models.resolve_reviewer_spec().label, worker.label)
+        self.assertEqual(models.resolve_reviewer_spec(worker=worker).label, "codex:gpt-7.1-sol@xhigh")
+        with mock.patch.dict(os.environ, {"AGENT_DISPATCH_WORKER": "pi:latest", "AGENT_DISPATCH_REVIEWER": "agy:neon"}):
+            self.assertEqual(models.resolve_worker_spec().label, "pi:sub2api/gpt-7.2-astra@xhigh")
+            self.assertEqual(models.resolve_reviewer_spec(worker=worker).label, "agy:gemini-4-neon-xhigh")
+            self.assertEqual(models.resolve_worker_spec("codex:sol").label, "codex:gpt-7.1-sol@xhigh")
+            self.assertEqual(models.resolve_reviewer_spec("opencode:astra").label, "opencode:sub2api/gpt-7.2-astra@xhigh")
+
+
 class TestHarness(IsolatedDispatchCase):
+    def setUp(self) -> None:
+        super().setUp()
+        codex_home = self.sandbox / "codex-home"
+        codex_home.mkdir()
+        (codex_home / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+            {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2},
+        ]}))
+        self.enterContext(mock.patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}))
+
     def write_harness(self, name: str, source: str) -> None:
         _write_exec(self.sandbox / name, f"#!{sys.executable}\n{source}")
         self.enterContext(mock.patch.dict(os.environ, {"PATH": f"{self.sandbox}{os.pathsep}{os.environ['PATH']}"}))
 
-    def test_harness_model_policy_rejects_unlisted_names_and_tiers(self) -> None:
-        for spec in ("agy:opus", "agy:claude-sonnet", "agy:gemini-3", "agy:neon@bogus",
-                     "codex:6.1-sol", "opencode:sub2api/custom", "pi:other/gpt-6.2-astra"):
+    def test_harness_model_policy_accepts_literals_and_rejects_unsafe_tokens(self) -> None:
+        cases = (
+            ("agy:claude-opus-5-5-high", "agy:claude-opus-5-5-high", "anthropic"),
+            ("agy:gemini-4-neon-xhigh", "agy:gemini-4-neon-xhigh", "google"),
+            ("agy:neon@med", "agy:gemini-4-neon-xhigh@medium", "google"),
+            ("codex:gpt-6.3-astra@MAX", "codex:gpt-6.3-astra@MAX", "openai"),
+            ("opencode:custom", "opencode:sub2api/custom", "opencode"),
+            ("pi:anthropic/claude-opus-5-5", "pi:anthropic/claude-opus-5-5", "anthropic"),
+            ("agy:openai/o3-mini", "agy:openai/o3-mini", "openai"),
+            ("codex:deepseek-r1", "codex:deepseek-r1", "deepseek"),
+            ("agy:unrecognized", "agy:unrecognized", "agy"),
+        )
+        for raw, label, vendor in cases:
+            with self.subTest(raw=raw):
+                spec = models.parse_harness_spec(raw)
+                self.assertEqual((spec.label, spec.vendor), (label, vendor))
+        for spec in ("", " codex", "other:model", "agy:-flag", "agy:neon@-flag",
+                     "codex: bad", "codex:gpt-6\n", "opencode:provider/bad\tmodel",
+                     "pi:my-model@bad effort", "pi:my-model@", "codex:model@\x00", "codex:a\u0085b"):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
-                harness.parse_harness_spec(spec)
+                models.parse_harness_spec(spec)
         for name in ("codex", "opencode", "pi"):
             for model in ("gpt-6.2-sol", "gpt-6.2-astra"):
                 self.assertTrue(harness.parse_harness_spec(f"{name}:{model}").model.endswith(model))
@@ -395,23 +519,25 @@ class TestHarness(IsolatedDispatchCase):
         with self.assertRaises(ValueError):
             harness.parse_codex_ndjson("\n".join(map(json.dumps, cx)))
 
-    def test_harness_aliases_and_heterogeneous_reviewer(self) -> None:
-        w_codex = harness.parse_harness_spec("codex:sol@xhigh")
+    def test_harness_aliases_and_cross_family_reviewer(self) -> None:
+        ranked = ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol")
+        w_codex = harness.parse_harness_spec("codex:sol@xhigh", discovered_gpt=ranked)
         self.assertEqual(w_codex.label, "codex:gpt-6.2-sol@xhigh")
-        self.assertEqual(harness.default_reviewer_for(w_codex).label, "agy:gemini-4-neon-xhigh")
+        self.assertEqual(harness.default_reviewer_for(w_codex, discovered_gpt=ranked).label, "codex:gpt-6.3-astra@xhigh")
 
         w_agy = harness.parse_harness_spec("agy:neon@high")
-        self.assertEqual(w_agy.model, "gemini-4-neon-high")
-        self.assertEqual(w_agy.effort, "")
-        self.assertEqual(harness.default_reviewer_for(w_agy).label, "codex:gpt-6.2-sol@xhigh")
+        self.assertEqual(w_agy.model, "gemini-4-neon-xhigh")
+        self.assertEqual(w_agy.effort, "high")
+        self.assertEqual(models.default_reviewer_for(w_agy, discovered_gpt=ranked).label, "codex:gpt-6.3-astra@xhigh")
 
-        w_oc = harness.parse_harness_spec("opencode:astra")
-        self.assertEqual(w_oc.model, "sub2api/gpt-6.2-astra")
-        self.assertEqual(harness.default_reviewer_for(w_oc).label, "agy:gemini-4-neon-xhigh")
+        w_oc = models.parse_harness_spec("opencode:astra", discovered_gpt=ranked)
+        self.assertEqual(w_oc.label, "opencode:sub2api/gpt-6.3-astra@xhigh")
+        self.assertEqual(models.default_reviewer_for(w_oc, discovered_gpt=ranked).label, "codex:gpt-6.2-sol@xhigh")
 
-        w_pi = harness.parse_harness_spec("pi:sol@high")
+        w_pi = models.parse_harness_spec("pi:sol@high", discovered_gpt=ranked)
         self.assertEqual(w_pi.model, "sub2api/gpt-6.2-sol")
         self.assertEqual(w_pi.effort, "high")
+        self.assertEqual(models.parse_harness_spec("agy", discovered_gpt=ranked).label, "agy:gpt-6.3-astra")
 
     def test_final_array_and_corrupt_protocol_event_cannot_approve_a_review(self) -> None:
         verdict = {"axis": "standards", "verdict": "pass", "hard_findings": [], "suggestions": [],
@@ -483,11 +609,55 @@ class TestHarness(IsolatedDispatchCase):
             self.assertEqual(end["session_id"], "11111111-2222-3333-4444")
             self.assertFalse((root / "result").exists())
 
-    def test_removed_agy_aliases(self) -> None:
-        # 1. Opus/Claude aliases completely removed from agy harness
-        self.assertNotIn("opus", config.HARNESS_ALIASES["agy"])
-        self.assertNotIn("sonnet", config.HARNESS_ALIASES["agy"])
+    def test_agy_claude_aliases(self) -> None:
+        self.assertEqual(harness.parse_harness_spec("agy:opus").vendor, "anthropic")
+        self.assertEqual(harness.parse_harness_spec("agy:sonnet").vendor, "anthropic")
         self.assertEqual(harness.parse_harness_spec("agy:neon").vendor, "google")
+        for model in ("neon", "carbon", "argon", "hydrogen"):
+            self.assertTrue(harness.parse_harness_spec(f"agy:{model}").model.startswith("gemini-4-"))
+
+    def test_invoke_harness_passes_only_explicit_effort_for_literal_models(self) -> None:
+        verdict = {"status": "completed", "summary": "done", "tests_run": [], "discovered_issues": [], "blockers": ""}
+        message = json.dumps(verdict)
+        streams = {
+            "codex": [
+                {"type": "item.completed", "item": {"type": "agent_message", "text": message}},
+                {"type": "turn.completed"},
+            ],
+            "agy": [{"status": "SUCCESS", "structured_output": verdict}],
+            "opencode": [{"type": "text", "text": message}, {"type": "step_finish", "part": {"reason": "stop"}}],
+            "pi": [{"type": "message_end", "message": {"role": "assistant", "content": message, "stopReason": "stop"}}],
+        }
+        argv_path = self.sandbox / "argv.json"
+        for name, stream in streams.items():
+            stdout = "\n".join(map(json.dumps, stream))
+            self.write_harness(name, f"""import json, sys
+from pathlib import Path
+Path({str(argv_path)!r}).write_text(json.dumps(sys.argv[1:]))
+print({stdout!r})
+""")
+            for effort in ("", "MAX"):
+                with self.subTest(harness=name, effort=effort):
+                    raw = f"{name}:custom" + (f"@{effort}" if effort else "")
+                    result = harness.invoke_harness(
+                        models.parse_harness_spec(raw), "work",
+                        worktree=self.sandbox, run_dir=self.sandbox, schema=config.WORKER_SCHEMA,
+                        schema_file=self.sandbox / "schema", prompt_file=self.sandbox / "prompt",
+                        out_file=self.sandbox / "result", read_only=False,
+                    )
+                    self.assertEqual(result, verdict)
+                    args = json.loads(argv_path.read_text())
+                    if name == "codex":
+                        effort_args = [arg for arg in args if arg.startswith("model_reasoning_effort=")]
+                        self.assertEqual(effort_args, ['model_reasoning_effort="MAX"'] if effort else [])
+                    elif name == "pi":
+                        self.assertEqual(args[args.index("--model") + 1], "sub2api/custom:MAX" if effort else "sub2api/custom")
+                    else:
+                        flag = "--effort" if name == "agy" else "--variant"
+                        if effort:
+                            self.assertEqual(args[args.index(flag) + 1], effort)
+                        else:
+                            self.assertNotIn(flag, args)
 
     def test_opencode_final_verdict_overrides_draft(self) -> None:
         # 2. OpenCode NDJSON: earlier fenced `pass` MUST NEVER override trailing bare `fail`!

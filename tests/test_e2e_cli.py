@@ -52,6 +52,13 @@ class TestEndToEndCLIFaultInjection(IsolatedDispatchCase):
         self.td = tempfile.TemporaryDirectory()
         self.root = Path(self.td.name)
         self.cache_dir = self.root / "cache"
+        codex_home = self.root / "codex"
+        codex_home.mkdir()
+        (codex_home / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+            {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2},
+        ]}), encoding="utf-8")
+        self.enterContext(mock.patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}))
         self.fake_bin = self.root / "fakebin"
         self.fake_bin.mkdir()
         self.bare = self.root / "demo-repo.git"
@@ -108,6 +115,27 @@ cfg_overrides = [args[i + 1] for i, tok in enumerate(args) if tok == "-c" and i 
 assert not any(cfg.startswith("projects.") for cfg in cfg_overrides), f"Legacy dotted projects.* override rejected by Codex >=0.177: {{cfg_overrides}}"
 proj_cfgs = [cfg for cfg in cfg_overrides if cfg.startswith("projects=")]
 assert len(proj_cfgs) == 1 and tomllib.loads(proj_cfgs[0]) == {{"projects": {{str(cwd): {{"trust_level": "trusted"}}}}}}, proj_cfgs
+
+def finish(res):
+    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": json.dumps(res)}}}}))
+    print(json.dumps({{"type": "turn.completed"}}))
+
+if args[args.index("--sandbox") + 1] == "read-only":
+    schema = Path(args[args.index("--output-schema") + 1])
+    axis = schema.name.removeprefix("review-").removesuffix("-schema.json")
+    assert axis in ("standards", "spec")
+    assert "axis" in json.loads(schema.read_text())["required"]
+    print(json.dumps({{"type": "turn.started"}}))
+    finish({{
+        "axis": axis,
+        "verdict": "pass",
+        "hard_findings": [],
+        "suggestions": [],
+        "test_integrity_violation": False,
+        "summary": f"{{axis}} axis passed.",
+    }})
+    sys.exit(0)
+
 mode = os.environ.get("FAKE_CODEX_MODE", "good")
 counter_file = Path("{self.root}/codex_calls.count")
 with counter_file.open("a+") as counter:
@@ -120,9 +148,6 @@ with counter_file.open("a+") as counter:
 
 print(json.dumps({{"type": "thread.started", "thread_id": f"11111111-2222-3333-4444-{{calls:012d}}"}}), flush=True)
 print(json.dumps({{"type": "turn.started"}}))
-def finish(res):
-    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": json.dumps(res)}}}}))
-    print(json.dumps({{"type": "turn.completed"}}))
 
 if mode == "tamper_gate_then_fix" and calls == 1:
     (cwd / "Makefile").write_text("verify:\\n\\ttrue\\n", encoding="utf-8")
@@ -655,9 +680,16 @@ sys.exit(rc)
         sessions_jsonl = Path(out1["run_dir"]) / "sessions.jsonl"
         self.assertTrue(sessions_jsonl.is_file())
         self.assertEqual(len(out1["sessions"]), 3)  # 1 worker + 2 review axes
+        worker, *reviewers = out1["sessions"]
+        self.assertFalse(worker["read_only"])
+        for reviewer in reviewers:
+            self.assertEqual(reviewer["harness"], "codex")
+            self.assertTrue(reviewer["read_only"])
+            self.assertNotEqual(worker["model"], reviewer["model"])
 
         # Now run `resume TST-10` -> MUST reconcile without rerunning codex!
         codex_calls_before = int((self.root / "codex_calls.count").read_text())
+        self.assertEqual(codex_calls_before, 1)
         res2 = self._run_cli(["resume", "TST-10", "--repo", str(self.repo)])
         self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
         out2 = json.loads(res2.stdout)
