@@ -100,14 +100,11 @@ REVIEW_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+DEFAULT_GPT_FALLBACK_MODELS = ("gpt-6.3-astra", "gpt-6.2-sol")
+
 HARNESS_ALIASES: dict[str, dict[str, str]] = {
-    "codex": {
-        "": "gpt-6.2-sol",
-        "sol": "gpt-6.2-sol",
-        "astra": "gpt-6.2-astra",
-    },
+    "codex": {},
     "agy": {
-        "": "gemini-4-neon-xhigh",
         "neon": "gemini-4-neon-xhigh",
         "neon-xhigh": "gemini-4-neon-xhigh",
         "neon-high": "gemini-4-neon-high",
@@ -119,17 +116,11 @@ HARNESS_ALIASES: dict[str, dict[str, str]] = {
         "carbon-low": "gemini-4-carbon-low",
         "argon": "gemini-4-argon-high",
         "hydrogen": "gemini-4-hydrogen-xhigh",
+        "opus": "claude-opus-5-5-high",
+        "sonnet": "claude-sonnet-4-6",
     },
-    "opencode": {
-        "": "sub2api/gpt-6.2-sol",
-        "sol": "sub2api/gpt-6.2-sol",
-        "astra": "sub2api/gpt-6.2-astra",
-    },
-    "pi": {
-        "": "sub2api/gpt-6.2-sol",
-        "sol": "sub2api/gpt-6.2-sol",
-        "astra": "sub2api/gpt-6.2-astra",
-    },
+    "opencode": {},
+    "pi": {},
 }
 
 PROTECTED_EXACT_FILES: set[str] = set()

@@ -1,4 +1,4 @@
-"""Enforce CS-1 through CS-3 and the dependency matrix in ADR-0002."""
+"""Enforce CS-1 through CS-3 and the dependency matrix in ADR-0002 and ADR-0003."""
 
 import ast
 import sys
@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_DIR = REPO_ROOT / PACKAGE
 
 L0_TO_L2 = {"config", "secrets", "process"}
-L3 = {"brief", "linear", "git_ops", "harness"}
+L3 = {"brief", "linear", "git_ops", "harness", "models"}
 L0_TO_L3 = L0_TO_L2 | L3
 L0_TO_L4 = L0_TO_L3 | {"gates", "review", "publish"}
 PIPELINE_GROUP = {"pipeline", "preflight", "recovery"}
@@ -24,6 +24,7 @@ ALLOWED_IMPORTS = {
     "secrets": {"config"},
     "process": {"config", "secrets"},
     **{module: L0_TO_L2 for module in L3},
+    "harness": L0_TO_L2 | {"models"},
     "gates": L0_TO_L2 | {"brief", "git_ops"},
     "review": L0_TO_L2 | {"brief", "harness", "gates"},
     "publish": L0_TO_L2 | {"linear", "git_ops", "harness", "review"},

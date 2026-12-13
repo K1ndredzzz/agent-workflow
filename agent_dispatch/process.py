@@ -234,7 +234,10 @@ def build_child_env(*, role: str = "child") -> dict[str, str]:
         return env
 
     env["AGENT_DISPATCH_CHILD"] = "1"
-    for var in ("LINEAR_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS"):
+    for var in (
+        "LINEAR_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS",
+        "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI",
+    ):
         env.pop(var, None)
     for name in list(env):
         if name.startswith(("GIT_CONFIG_", "GIT_TRACE", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")) or name in (
