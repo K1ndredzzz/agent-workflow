@@ -1,0 +1,6 @@
+interface:
+  display_name: "Handoff"
+  short_description: "Prepare a handoff for the next session"
+  default_prompt: "Use $handoff to summarize this session for the next agent."
+policy:
+  allow_implicit_invocation: false

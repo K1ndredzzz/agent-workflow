@@ -1,0 +1,6 @@
+interface:
+  display_name: "Reframe"
+  short_description: "Recast a request in precise domain terms"
+  default_prompt: "Use $reframe to find the domain terms that clarify my request and rewrite it."
+policy:
+  allow_implicit_invocation: false
