@@ -1,0 +1,6 @@
+interface:
+  display_name: "Grill"
+  short_description: "Clarify requirements and design decisions"
+  default_prompt: "Use $grill to settle the open design decisions for this change."
+policy:
+  allow_implicit_invocation: false

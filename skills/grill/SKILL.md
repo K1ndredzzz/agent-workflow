@@ -1,6 +1,7 @@
 ---
 name: grill
 description: Clarify requirements, sharpen domain terms/ADRs, and audit doc conflicts before writing specs or code. Use at the start of any non-trivial feature, refactor, or architecture decision. Not for bug root-cause debugging (use /diagnose) or broad unknown-territory research (use /research).
+disable-model-invocation: true
 ---
 
 # Grill (Design Alignment + Domain Modeling)

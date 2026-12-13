@@ -1,0 +1,6 @@
+interface:
+  display_name: "Slice"
+  short_description: "Plan verifiable slices and dependencies"
+  default_prompt: "Use $slice to break this Parent Spec into verifiable Linear tickets."
+policy:
+  allow_implicit_invocation: false

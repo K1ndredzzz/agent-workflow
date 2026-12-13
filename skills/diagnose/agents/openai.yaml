@@ -1,0 +1,6 @@
+interface:
+  display_name: "Diagnose"
+  short_description: "Prove the root cause of a failure"
+  default_prompt: "Use $diagnose to reproduce this failure and verify its root cause."
+policy:
+  allow_implicit_invocation: false
