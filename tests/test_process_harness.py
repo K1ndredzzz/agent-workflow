@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
@@ -691,6 +692,53 @@ print({json.dumps(out)!r})
             json.dumps({"type": "turn.completed"}),
         ])
         self.assertEqual(harness.parse_codex_ndjson(codex_out), verdict)
+
+    def test_codex_passes_worktree_trust_as_inline_toml_table(self) -> None:
+        output = {"status": "completed", "summary": "ok", "tests_run": [], "discovered_issues": [], "blockers": ""}
+        events = [
+            {"type": "thread.started", "thread_id": "11111111-2222-3333-4444-555555555555"},
+            {"type": "turn.started"},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(output)}},
+            {"type": "turn.completed"},
+        ]
+        self.write_harness("codex", f"""import json, sys
+from pathlib import Path
+Path("argv.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
+print({chr(10).join(map(json.dumps, events))!r})
+""")
+        worktrees = [
+            self.sandbox / ".cache" / "agent-dispatch" / "worktrees" / "repo.1" / "TST-1",
+            self.sandbox / ".cache" / 'dir "quoted" \\ eq=1{2}.v2' / "TST-2",
+        ]
+        for idx, wt in enumerate(worktrees):
+            wt.mkdir(parents=True)
+            run_dir = self.sandbox / f"run-{idx}"
+            run_dir.mkdir()
+            result = harness.invoke_harness(
+                harness.parse_harness_spec("codex:sol@xhigh"),
+                "implement",
+                worktree=wt,
+                run_dir=run_dir,
+                schema=config.WORKER_SCHEMA,
+                schema_file=run_dir / "schema.json",
+                prompt_file=run_dir / "prompt.md",
+                out_file=run_dir / "out.json",
+                read_only=bool(idx % 2),
+            )
+            self.assertEqual(result["status"], "completed")
+            argv = json.loads((wt / "argv.json").read_text(encoding="utf-8"))
+            self.assertNotIn("--trust", argv)
+            configs = [argv[i + 1] for i, tok in enumerate(argv) if tok == "-c" and i + 1 < len(argv)]
+            self.assertFalse(
+                any(cfg.startswith("projects.") for cfg in configs),
+                f"Dotted projects.* key breaks Codex >=0.177 strict -c validation: {configs}",
+            )
+            project_cfgs = [cfg for cfg in configs if cfg.startswith("projects=")]
+            self.assertEqual(len(project_cfgs), 1, f"Expected one inline projects= override, got: {configs}")
+            self.assertEqual(
+                tomllib.loads(project_cfgs[0]),
+                {"projects": {str(wt): {"trust_level": "trusted"}}},
+            )
 
     def test_pi_session_replay_preserves_native_entries_and_redacts_on_interrupt(self) -> None:
         secret = "lin_api_" + "syntheticpioutput12345"

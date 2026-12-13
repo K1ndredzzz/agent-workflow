@@ -342,14 +342,16 @@ class _HarnessRun:
 
     def codex(self, executable: str, prompt_text: str, schema_file: Path) -> Any:
         sandbox = "read-only" if self.read_only else "danger-full-access"
-        wt_escaped = str(self.worktree).replace('"', '\\"')
+        # Pass the worktree path inside a TOML inline table so paths with dots (e.g. `.cache`)
+        # are not split by Codex >=0.177 strict `-c` dotted-key validation.
+        wt_key = json.dumps(str(self.worktree), ensure_ascii=False).replace("\x7f", "\\u007f")
         cmd = [
             executable, "exec",
             "-C", str(self.worktree),
             "-m", self.spec.model,
             "-c", f'model_reasoning_effort="{self.spec.effort}"',
             "-c", 'approval_policy="never"',
-            "-c", f'projects."{wt_escaped}".trust_level="trusted"',
+            "-c", f'projects={{{wt_key}={{trust_level="trusted"}}}}',
             "-c", "mcp_servers.linear.enabled=false",
             "--sandbox", sandbox,
             "--output-schema", str(schema_file),

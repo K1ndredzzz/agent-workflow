@@ -91,7 +91,7 @@ class TestEndToEndCLIFaultInjection(IsolatedDispatchCase):
         _write_exec(
             self.fake_bin / "codex",
             f"""#!/usr/bin/env python3
-import fcntl, json, os, sys
+import fcntl, json, os, sys, tomllib
 from pathlib import Path
 
 assert os.environ.get("AGENT_DISPATCH_CHILD") == "1", "Missing anti-nesting env"
@@ -104,6 +104,10 @@ assert "mcp_servers.linear.enabled=false" in sys.argv, "Linear MCP must be disab
 args = sys.argv[1:]
 assert "--json" in args and "-o" not in args
 cwd = Path(args[args.index("-C") + 1])
+cfg_overrides = [args[i + 1] for i, tok in enumerate(args) if tok == "-c" and i + 1 < len(args)]
+assert not any(cfg.startswith("projects.") for cfg in cfg_overrides), f"Legacy dotted projects.* override rejected by Codex >=0.177: {{cfg_overrides}}"
+proj_cfgs = [cfg for cfg in cfg_overrides if cfg.startswith("projects=")]
+assert len(proj_cfgs) == 1 and tomllib.loads(proj_cfgs[0]) == {{"projects": {{str(cwd): {{"trust_level": "trusted"}}}}}}, proj_cfgs
 mode = os.environ.get("FAKE_CODEX_MODE", "good")
 counter_file = Path("{self.root}/codex_calls.count")
 with counter_file.open("a+") as counter:
