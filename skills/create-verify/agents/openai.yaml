@@ -1,0 +1,6 @@
+interface:
+  display_name: "Create Verify"
+  short_description: "Build an app verification skill"
+  default_prompt: "Use $create-verify to build and prove a verification skill for this app."
+policy:
+  allow_implicit_invocation: false
