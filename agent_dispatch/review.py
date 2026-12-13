@@ -69,7 +69,17 @@ def build_worker_prompt(
     ]
     if feedback:
         lines += ["", "## Mandatory Rework Feedback (address every item below)", feedback.strip()]
-    lines += ["", "Return ONLY a JSON object matching the required schema."]
+    lines += [
+        "",
+        "## Result Guidance",
+        "- Keep `summary` concise and behavior-focused. Include before/after verification evidence "
+        "and the smallest visual or structural view when helpful.",
+        "- Report verification commands and observed results in `tests_run`.",
+        "- For Merge Danger, optionally add `Door: two-way` or `Door: one-way` "
+        "and `Blast Radius: <scope>` on separate lines in `summary`.",
+        "",
+        "Return ONLY a JSON object matching the required schema.",
+    ]
     return "\n".join(lines) + "\n"
 
 
