@@ -21,7 +21,7 @@ from agent_dispatch.secrets import redact_data, redact_secrets
 _VENDOR_PREFIXES = {
     "anthropic": ("claude", "opus", "sonnet", "haiku"),
     "google": ("gemini",),
-    "openai": ("gpt", "o1", "o3", "o4", "codex"),
+    "openai": ("gpt", "chatgpt", "o1", "o3", "o4", "codex"),
     "deepseek": ("deepseek",),
 }
 _CATALOG_ID = re.compile(r"[A-Za-z0-9][\w.+:@-]*(?:/[A-Za-z0-9][\w.+:@-]*)*")
@@ -120,37 +120,54 @@ def _rank_live_gpt(opencode: Sequence[str], pi: Sequence[str]) -> tuple[str, ...
     return _rank_gpt({model.rsplit("/", 1)[-1]: inf for model in (*opencode, *pi)})
 
 
+@dataclass(frozen=True)
+class _GptCatalog:
+    slugs: tuple[str, ...]
+    live_models: dict[str, tuple[str, ...]]
+
+
+def _discover_gpt(
+    codex: dict[str, float], live_models: dict[str, tuple[str, ...]] | None = None
+) -> _GptCatalog:
+    ranked = _rank_gpt(codex)
+    if ranked:
+        return _GptCatalog(ranked, {})
+    if live_models is None:
+        live_models = {harness: _probe_catalog(harness) for harness in ("opencode", "pi")}
+    ranked = _rank_live_gpt(live_models["opencode"], live_models["pi"])
+    return _GptCatalog(ranked or config.DEFAULT_GPT_FALLBACK_MODELS, live_models)
+
+
 def discover_gpt_models() -> tuple[str, ...]:
     """Rank GPT slugs from the Codex cache, live catalogs, or static defaults."""
-    return (
-        _rank_gpt(_codex_catalog())
-        or _rank_live_gpt(_probe_catalog("opencode"), _probe_catalog("pi"))
-        or config.DEFAULT_GPT_FALLBACK_MODELS
-    )
+    return _discover_gpt(_codex_catalog()).slugs
 
 
 def discover_models() -> dict[str, Any]:
     """Return redacted public catalogs and the resolved Worker and Reviewer labels."""
     codex = _codex_catalog()
-    catalogs = {harness: _probe_catalog(harness) for harness in ("agy", "opencode", "pi")}
-    ranked = _rank_gpt(codex) or _rank_live_gpt(catalogs["opencode"], catalogs["pi"])
-    worker = _resolve_worker(None, ranked)
-    reviewer = _resolve_reviewer(None, worker, ranked)
+    agy = _probe_catalog("agy")
+    live_models = {harness: _probe_catalog(harness) for harness in ("opencode", "pi")}
+    catalog = _discover_gpt(codex, live_models)
+    worker = _resolve_worker(None, catalog)
+    reviewer = _resolve_reviewer(None, worker, catalog)
     return redact_data({
         "codex": list(codex),
-        **{harness: list(models) for harness, models in catalogs.items()},
+        "agy": list(agy),
+        **{harness: list(models) for harness, models in live_models.items()},
         "default_worker": worker.label,
         "default_reviewer": reviewer.label,
     })
 
 
-def _available_gpt(discovered_gpt: Sequence[str] | None) -> Sequence[str]:
-    if discovered_gpt is None:
-        return discover_gpt_models()
-    return discovered_gpt or config.DEFAULT_GPT_FALLBACK_MODELS
-
-
 def parse_harness_spec(raw: str, *, discovered_gpt: Sequence[str] | None = None) -> HarnessSpec:
+    catalog = None
+    if discovered_gpt is not None:
+        catalog = _GptCatalog(tuple(discovered_gpt) or config.DEFAULT_GPT_FALLBACK_MODELS, {})
+    return _parse_harness_spec(raw, catalog)
+
+
+def _parse_harness_spec(raw: str, catalog: _GptCatalog | None) -> HarnessSpec:
     spec, at, effort = raw.rpartition("@")
     if not at:
         spec, effort = raw, ""
@@ -165,12 +182,16 @@ def parse_harness_spec(raw: str, *, discovered_gpt: Sequence[str] | None = None)
 
     aliases = config.HARNESS_ALIASES[harness]
     if model in ("", "latest", "astra", "sol"):
-        ranked = _available_gpt(discovered_gpt)
+        if catalog is None:
+            catalog = _discover_gpt(_codex_catalog())
+        ranked = catalog.slugs
         if model in ("astra", "sol"):
             suffix = f"-{model}"
             model = next(slug for slug in (*ranked, *config.DEFAULT_GPT_FALLBACK_MODELS) if slug.endswith(suffix))
         else:
             model = ranked[0]
+        available = catalog.live_models.get(harness, ())
+        model = next((entry for entry in available if entry.rsplit("/", 1)[-1] == model), model)
         if not at and harness != "agy":
             effort = "xhigh"
     else:
@@ -185,6 +206,7 @@ def parse_harness_spec(raw: str, *, discovered_gpt: Sequence[str] | None = None)
 
 def _gpt_family(model: str) -> str:
     slug = model.rsplit("/", 1)[-1].lower()
+    slug = re.sub(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$", "", slug)
     match = _GPT_VERSION.match(slug)
     if not match:
         return slug
@@ -192,7 +214,7 @@ def _gpt_family(model: str) -> str:
 
 
 def default_reviewer_for(worker: HarnessSpec, *, discovered_gpt: Sequence[str] | None = None) -> HarnessSpec:
-    ranked = _available_gpt(discovered_gpt)
+    ranked = discover_gpt_models() if discovered_gpt is None else discovered_gpt or config.DEFAULT_GPT_FALLBACK_MODELS
     model = ranked[0]
     if worker.vendor == "openai":
         family = _gpt_family(worker.model)
@@ -200,22 +222,20 @@ def default_reviewer_for(worker: HarnessSpec, *, discovered_gpt: Sequence[str] |
     return HarnessSpec("codex", model, "xhigh")
 
 
-def _resolve_worker(raw: str | None, discovered_gpt: Sequence[str] | None) -> HarnessSpec:
+def _resolve_worker(raw: str | None, catalog: _GptCatalog | None) -> HarnessSpec:
     selected = raw if raw is not None else os.environ.get("AGENT_DISPATCH_WORKER") or "codex"
-    return parse_harness_spec(selected, discovered_gpt=discovered_gpt)
+    return _parse_harness_spec(selected, catalog)
 
 
 def resolve_worker_spec(raw: str | None = None) -> HarnessSpec:
     return _resolve_worker(raw, None)
 
 
-def _resolve_reviewer(
-    raw: str | None, worker: HarnessSpec | None, discovered_gpt: Sequence[str] | None
-) -> HarnessSpec:
+def _resolve_reviewer(raw: str | None, worker: HarnessSpec | None, catalog: _GptCatalog | None) -> HarnessSpec:
     selected = raw if raw is not None else os.environ.get("AGENT_DISPATCH_REVIEWER") or None
     if selected is None and worker is not None:
-        return default_reviewer_for(worker, discovered_gpt=discovered_gpt)
-    return parse_harness_spec(selected if selected is not None else "codex", discovered_gpt=discovered_gpt)
+        return default_reviewer_for(worker, discovered_gpt=catalog.slugs if catalog else None)
+    return _parse_harness_spec(selected if selected is not None else "codex", catalog)
 
 
 def resolve_reviewer_spec(raw: str | None = None, *, worker: HarnessSpec | None = None) -> HarnessSpec:

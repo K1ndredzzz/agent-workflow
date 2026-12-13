@@ -391,6 +391,20 @@ class TestModelDiscovery(IsolatedDispatchCase):
         (self.bin / "pi").unlink()
         self.assertEqual(models.discover_gpt_models(), ("gpt-6.3-astra", "gpt-6.2-sol"))
 
+    def test_live_shortcuts_keep_the_reporting_harness_provider(self) -> None:
+        self.write_catalog("opencode", "openai/gpt-4.1")
+        self.assertEqual(models.parse_harness_spec("opencode:latest").label, "opencode:openai/gpt-4.1@xhigh")
+        self.assertEqual(models.parse_harness_spec("pi:latest").label, "pi:sub2api/gpt-4.1@xhigh")
+
+        self.write_catalog("pi", "azure gpt-4.1 128K 32K yes yes\nazure gpt-4.0-sol 128K 32K yes yes")
+        self.assertEqual(models.discover_gpt_models(), ("gpt-4.1", "gpt-4.0-sol"))
+        self.assertEqual(models.parse_harness_spec("opencode").label, "opencode:openai/gpt-4.1@xhigh")
+        self.assertEqual(models.parse_harness_spec("pi:latest").label, "pi:azure/gpt-4.1@xhigh")
+        with mock.patch.dict(os.environ, {"AGENT_DISPATCH_WORKER": "pi:sol@high", "AGENT_DISPATCH_REVIEWER": "opencode"}):
+            inventory = models.discover_models()
+        self.assertEqual(inventory["default_worker"], "pi:azure/gpt-4.0-sol@high")
+        self.assertEqual(inventory["default_reviewer"], "opencode:openai/gpt-4.1@xhigh")
+
     def test_inventory_redacts_catalogs_and_reports_resolved_defaults(self) -> None:
         self.write_catalog("agy", "gemini-4-neon-xhigh\nclaude-opus-5-5-high")
         secret = "synthetic" + "-catalog-credential"
@@ -457,6 +471,7 @@ class TestHarness(IsolatedDispatchCase):
             ("opencode:custom", "opencode:sub2api/custom", "opencode"),
             ("pi:anthropic/claude-opus-5-5", "pi:anthropic/claude-opus-5-5", "anthropic"),
             ("agy:openai/o3-mini", "agy:openai/o3-mini", "openai"),
+            ("pi:openai/chatgpt-4o-latest", "pi:openai/chatgpt-4o-latest", "openai"),
             ("codex:deepseek-r1", "codex:deepseek-r1", "deepseek"),
             ("agy:unrecognized", "agy:unrecognized", "agy"),
         )
@@ -538,6 +553,16 @@ class TestHarness(IsolatedDispatchCase):
         self.assertEqual(w_pi.model, "sub2api/gpt-6.2-sol")
         self.assertEqual(w_pi.effort, "high")
         self.assertEqual(models.parse_harness_spec("agy", discovered_gpt=ranked).label, "agy:gpt-6.3-astra")
+
+    def test_reviewer_treats_dated_snapshots_as_part_of_the_base_family(self) -> None:
+        ranked = ("gpt-4o", "gpt-4o-2024-08-06", "gpt-4.1")
+        for slug in ranked[:2]:
+            with self.subTest(slug=slug):
+                worker = models.parse_harness_spec(f"codex:{slug}")
+                self.assertEqual(
+                    models.default_reviewer_for(worker, discovered_gpt=ranked).label,
+                    "codex:gpt-4.1@xhigh",
+                )
 
     def test_final_array_and_corrupt_protocol_event_cannot_approve_a_review(self) -> None:
         verdict = {"axis": "standards", "verdict": "pass", "hard_findings": [], "suggestions": [],
