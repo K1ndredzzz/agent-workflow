@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Spec (Global Linear Specification)
 
-Use `/spec` in Antigravity or `$spec` in Codex CLI to turn settled design decisions into a durable Parent Spec. Use the interactive host's configured Linear MCP.
+Use `/spec` in Antigravity or `$spec` where installed in Codex CLI to turn settled design decisions into a durable Parent Spec. Use the interactive host's configured Linear MCP.
 
 ## Global Linear Convention (Zero Per-Repo Config)
 - Use global `linear` MCP tools (`list_teams`, `list_projects`, `save_issue`).
@@ -20,9 +20,9 @@ Use `/spec` in Antigravity or `$spec` in Codex CLI to turn settled design decisi
 4. **Publish to Linear as a Parent Container**:
    - Check existing `Backlog` / `spec`-labeled issues in the Project before creating to avoid duplicates; update by ID when revising an existing Spec.
    - Set state **`Backlog`** and label **`spec`** (`agent-dispatch` refuses `spec`-labeled issues in both `frontier` and direct `run`).
-5. **Hand off to slicing**. Print the Linear Spec ID and URL. Pass the ID to `/slice` in Antigravity or `$slice` in Codex CLI.
+5. **Hand off to slicing**. Print the Linear Spec ID and URL. Pass the ID to `$slice` if installed in Codex CLI. Otherwise, run `/slice <PARENT_ID>` in Antigravity.
 
-Keep Harness choices for implementation planning. Use `agent-dispatch models` to compare available routes with the GPT-first Worker and Two-Axis Review defaults. Use the Parent Spec ID to continue planning on either host, or follow the CLI resume instructions for work already dispatched. [Model routing](../dispatch/SKILL.md#model-routing) · [Session handoff](../dispatch/SKILL.md#session-handoff)
+Keep Harness choices for implementation planning. Use `agent-dispatch models` where available to compare models and resolved routes. Use the Parent Spec ID to continue planning on either host, or follow the CLI resume instructions for work already dispatched. [Model routing](../dispatch/SKILL.md#model-routing) · [Session handoff](../dispatch/SKILL.md#session-handoff)
 
 ## Spec Template
 

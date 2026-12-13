@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Slice (Vertical Tickets -> Linear)
 
-Use `/slice` in Antigravity or `$slice` in Codex CLI to decompose a Parent Spec or settled design into end-to-end verifiable vertical slices. Publish the linked child issues via the interactive host's configured Linear MCP.
+Use `/slice` in Antigravity or `$slice` where installed in Codex CLI to decompose a Parent Spec or settled design into end-to-end verifiable vertical slices. Publish the linked child issues via the interactive host's configured Linear MCP.
 
 ## Global Linear Convention
 Resolve Team (from `list_teams`) and Project (from `.linear-project` or git repo name match in `list_projects`) automatically.
@@ -31,6 +31,6 @@ Present a compact table: **# | Title | Blocked by | Touches | Deliverable**. Wai
 3. Read back all created tickets to verify `parentId`, `project`, and `blockedBy` edges are intact, then transition **every slice in the completed graph** (both unblocked and blocked slices) to state **`Todo`** with label **`agent-ready`**. Dependencies are gated by `blockedBy`, so downstream waves unlock automatically once upstream PRs merge and reach `Done`. Leave the Parent Spec issue in `Backlog` with label `spec`.
 
 ### 5. Completion & Next-Step Router
-Print the Linear IDs, dependency graph, and immediately runnable **Frontier Wave**. Recommend `agent-dispatch spec <PARENT_ID>` for the Parent Spec, `agent-dispatch frontier` for the project, or `agent-dispatch run <ID>` for a single ticket. Invoke `/dispatch` in Antigravity or `$dispatch` in Codex CLI for Planner handling.
+Print the Linear IDs, dependency graph, and immediately runnable **Frontier Wave**. Invoke `/dispatch` in Antigravity or `$dispatch` if installed in Codex CLI. If the skill is unavailable, run `agent-dispatch spec <PARENT_ID>` for the Parent Spec, `agent-dispatch frontier` for the project, or `agent-dispatch run <ID>` for a single ticket from the target repository.
 
-Before selecting `--worker` or `--reviewer`, use `agent-dispatch models` to compare the available models with the GPT-first defaults, which use distinct GPT families when available. If work is already dispatched, use its CLI resume commands on either host and include Antigravity conversation links when available. [Model routing](../dispatch/SKILL.md#model-routing) · [Session handoff](../dispatch/SKILL.md#session-handoff)
+Before selecting `--worker` or `--reviewer`, use `agent-dispatch models` where available to compare models and resolved routes. If work is already dispatched, use its CLI resume commands on either host and include Antigravity conversation links when available. [Model routing](../dispatch/SKILL.md#model-routing) · [Session handoff](../dispatch/SKILL.md#session-handoff)

@@ -6,13 +6,14 @@ disable-model-invocation: true
 
 # Dispatch (Headless Cross-Harness Orchestrator)
 
-Act as the interactive Planner in Antigravity (`/dispatch`) or Codex CLI (`$dispatch`). Use the current host's shell tool to run `agent-dispatch` from the target repository.
+Act as the interactive Planner in Antigravity or Codex CLI. Open `/dispatch` in Antigravity or `$dispatch` in Codex CLI if installed there. The `agent-dispatch` shell commands below also work directly from the target repository on either host.
 
 ## Model Routing
 
-- Run the read-only `agent-dispatch models` command to see each Harness's available models and the resolved defaults. Check `agent-dispatch --help` on older installs, where the discovery command and GPT-first defaults may be unavailable.
-- Use open `<harness>:<model>[@<effort>]` specs for `codex`, `agy`, `opencode`, or `pi`. Choose a model and effort supported by that Harness. A literal model without an effort uses the Harness's own effort default. GPT aliases such as `codex:latest`, `codex:astra`, and `codex:sol` resolve from discovery with fallbacks.
-- `--worker` and `--reviewer` take precedence over `AGENT_DISPATCH_WORKER` and `AGENT_DISPATCH_REVIEWER`, respectively. Omit flags and overrides for dynamic GPT-first routing. The Worker uses the latest available GPT on Codex. Two-Axis Review uses fresh, read-only Codex sessions with the latest GPT from a different family when available. Standalone `review` also defaults to GPT on Codex. These defaults use zero `agy` quota. Select an `agy:…` route explicitly when the task warrants it.
+- Check `agent-dispatch --help` for model discovery support. Where available, run the read-only `agent-dispatch models` command to see each Harness's available models and the resolved routes. Use `agent-dispatch <command> --help` to check routing flags and defaults on versions without discovery.
+- With ADR-0003 routing, use open `<harness>:<model>[@<effort>]` specs for `codex`, `agy`, `opencode`, or `pi`. Choose a model and effort supported by that Harness. A literal model without an effort uses the Harness's own effort default. GPT aliases such as `codex:latest`, `codex:astra`, and `codex:sol` resolve from discovery with fallbacks.
+- With GPT-first routing, `--worker` and `--reviewer` override `AGENT_DISPATCH_WORKER` and `AGENT_DISPATCH_REVIEWER`, respectively. The defaults select the latest available GPT Worker on Codex and a distinct GPT family for fresh, read-only Two-Axis Review when available. Standalone `review` also defaults to GPT on Codex. For zero Antigravity quota use, confirm that the resolved routes use only non-`agy` Harnesses.
+- In this revision, the default Worker `codex:sol@xhigh` selects `agy:neon` for Two-Axis Review. Standalone `review` also defaults to `agy:neon`. For zero Antigravity use, keep the default Worker and pass `--reviewer codex:astra@xhigh` to `run`, `frontier`, or `spec`. For standalone review, run `agent-dispatch review --reviewer codex:sol@xhigh`.
 
 ## Execution Boundaries
 
@@ -29,7 +30,7 @@ Run from the target repository root (or pass `--repo /path/to/repo`):
 | Intent | Command |
 | :--- | :--- |
 | Preflight environment, rubrics & repo checks | `agent-dispatch doctor [--project ...]` |
-| Discover available models and resolved routes | `agent-dispatch models` |
+| Discover available models and resolved routes where supported | `agent-dispatch models` |
 | Run one Linear ticket (one initial attempt, default two rework rounds, configurable from zero to five) | `agent-dispatch run <ID> [--worker ...] [--reviewer ...] [--verify-cmd "..."] [--setup-cmd "..."] [--max-rework 2] [--worker-timeout 1800] [--review-timeout 1200] [--fresh] [--force-rerun] [--skip-baseline] [--allow-branch-only]` |
 | Reconcile an interrupted claim or publish, or verify completed delivery read-only | `agent-dispatch resume <ID>` |
 | Run one conflict-free wave of ready unblocked `Todo` + `agent-ready` tickets | `agent-dispatch frontier [--max-parallel 2] [--limit N] [--worker ...] [--reviewer ...]` |
