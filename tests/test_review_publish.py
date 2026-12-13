@@ -494,6 +494,17 @@ print(responses[command])
         )
         self.assertNotIn(token, body)
 
+    def test_pr_merge_danger_uses_authorized_default_for_unknown_explicit_door(self) -> None:
+        body = self._pr_body(
+            merge_danger={"door": "unknown"},
+            gate_authorizations={"cli_allow_gate_edits": True},
+        )
+        self.assertIn(
+            "## Merge Danger\n- **Door**: One-way (protected gate/test paths authorized)\n"
+            "- **Blast Radius**: Changed paths and the gate/test scope authorized below.\n",
+            body,
+        )
+
     def test_pr_verification_combines_gate_worker_tests_and_redacted_evidence(self) -> None:
         token = "lin_api_" + "SYNTHETIC" * 3
         body = self._pr_body(evidence=f"- Before: Draft omitted the verification details.\n- After: Verified draft {token}.")

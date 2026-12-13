@@ -65,18 +65,17 @@ def build_pr_body(
         blast_radius = "Changed paths in this PR."
     door_labels = {"two-way": "Two-way", "one-way": "One-way"}
     if merge_danger is not None:
-        door = merge_danger.get("door", "").strip() or door
+        door = door_labels.get(merge_danger.get("door", "").strip().lower(), door)
         blast_radius = merge_danger.get("blast_radius", "").strip() or blast_radius
     else:
         for line in worker_summary.splitlines():
             label, _, value = line.partition(":")
             label = label.strip().lower()
             value = value.strip()
-            if label == "door" and value.lower() in door_labels:
-                door = value
+            if label == "door":
+                door = door_labels.get(value.lower(), door)
             elif label == "blast radius" and value:
                 blast_radius = value
-    door = door_labels.get(door.lower(), door)
     lines = [
         "## Linear Issue",
         f"- [{issue['identifier']}: {issue['title']}]({issue.get('url', '')})",
