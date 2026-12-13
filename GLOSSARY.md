@@ -53,7 +53,7 @@ The repository paths or directory scopes declared on a ticket as its expected ed
 _Avoid_: Modified Files, Ownership Globs, Conflict List
 
 **Two-Axis Review**:
-Independent, cross-vendor read-only evaluation of a locked Candidate SHA along two separate dimensions—repository standards compliance and ticket specification fulfillment—each returning a structured pass/fail verdict.
+Independent, fresh-context read-only evaluation (cross-model or cross-vendor) of a locked Candidate SHA along two separate dimensions—repository standards compliance and ticket specification fulfillment—each returning a structured pass/fail verdict.
 _Avoid_: Single-Pass Audit, Self-Review, Style Check
 
 **Worktree Owner**:
