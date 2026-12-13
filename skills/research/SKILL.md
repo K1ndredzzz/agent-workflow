@@ -1,6 +1,7 @@
 ---
 name: research
 description: Evidence-based technical research, large-project fog-of-war mapping (Wayfinder), and codebase architecture audits. Not for active bug debugging (use /diagnose) or settling a clear feature design (use /grill).
+disable-model-invocation: true
 ---
 
 # Research, Wayfinder & Architecture Audit
@@ -21,7 +22,10 @@ Use **only** when the user explicitly wants to map a large ambiguous effort befo
 4. Resolve ready decision tickets sequentially in the same session (recording settled conclusions and ADRs) until fog clears, then convert settled areas via `/spec` -> `/slice` -> `/dispatch`.
 
 ## Branch C — Architecture Deepening Audit (Read-Only)
-Use for periodic tech-debt scans or pre-refactor analysis:
-1. Read `GLOSSARY.md` and active `docs/adr/`. Use an exploration subagent to locate shallow pass-through modules, shotgun-surgery clusters, duplicated logic, and awkward seams (applying the deletion test).
-2. Rank candidates into **Strong**, **Worth Exploring**, and **Speculative** (friction, proposed deepened interface/seam, leverage).
-3. Take user-selected candidates into **`/grill`** -> **`/slice`** -> **`/dispatch`**.
+
+Use for periodic tech-debt scans or pre-refactor analysis.
+
+1. Scope the audit with recent `git log` history. Start with `git log -n 100 --format= --name-only` and tally changed paths by module. Read `GLOSSARY.md` and active `docs/adr/`, then inspect frequently changed modules first. Focus on observed friction in active code and defer speculative changes to stable modules.
+2. Look for shallow pass-through modules, changes that repeatedly span the same files, duplicated logic, and awkward seams. Apply the deletion test to shallow modules by asking where their complexity would go if removed.
+3. Rank candidates as **Strong**, **Worth Exploring**, or **Speculative** with evidence of friction, the proposed public seam, and the expected benefit. When a diagram would clarify the trade-off, show the current and proposed dependency or call paths side by side and mark the seam.
+4. Take user-selected candidates into **`/grill`** → **`/slice`** → **`/dispatch`**.

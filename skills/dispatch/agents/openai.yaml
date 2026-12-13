@@ -1,0 +1,6 @@
+interface:
+  display_name: "Dispatch"
+  short_description: "Orchestrate implementation of Linear tickets"
+  default_prompt: "Use $dispatch to run the Linear ticket I specify."
+policy:
+  allow_implicit_invocation: false
