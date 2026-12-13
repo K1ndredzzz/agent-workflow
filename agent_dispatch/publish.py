@@ -40,7 +40,10 @@ def build_pr_body(
     discovered_issues: list[str],
     *,
     gate_authorizations: dict[str, Any] | None = None,
+    evidence: str | None = None,
+    merge_danger: dict[str, str] | None = None,
 ) -> str:
+    """Render a Draft PR body with optional evidence and explicit door/blast_radius values."""
     verify_cmd_safe = redact_secrets(str(verify_res.get("command") or ""))
     verify_line = f"`{verify_cmd_safe}` -> **PASS**" if verify_res.get("ran") else "Bypassed (`--allow-no-verify`)"
     tests_safe = ", ".join(redact_secrets(t) for t in tests_run) or "N/A"
@@ -54,6 +57,25 @@ def build_pr_body(
             auth_lines.append(f"- Brief-authorized gate paths: {', '.join(f'`{p}`' for p in gate_authorizations['brief_gate_patterns'])}")
         if gate_authorizations.get("brief_test_patterns"):
             auth_lines.append(f"- Brief-authorized test paths: {', '.join(f'`{p}`' for p in gate_authorizations['brief_test_patterns'])}")
+    if auth_lines:
+        door = "One-way (protected gate/test paths authorized)"
+        blast_radius = "Changed paths and the gate/test scope authorized below."
+    else:
+        door = "Two-way"
+        blast_radius = "Changed paths in this PR."
+    door_labels = {"two-way": "Two-way", "one-way": "One-way"}
+    if merge_danger is not None:
+        door = door_labels.get(merge_danger.get("door", "").strip().lower(), door)
+        blast_radius = merge_danger.get("blast_radius", "").strip() or blast_radius
+    else:
+        for line in worker_summary.splitlines():
+            label, _, value = line.partition(":")
+            label = label.strip().lower()
+            value = value.strip()
+            if label == "door":
+                door = door_labels.get(value.lower(), door)
+            elif label == "blast radius" and value:
+                blast_radius = value
     lines = [
         "## Linear Issue",
         f"- [{issue['identifier']}: {issue['title']}]({issue.get('url', '')})",
@@ -67,6 +89,14 @@ def build_pr_body(
         "## Verification",
         f"- {verify_line}",
         f"- Worker tests run: {tests_safe}",
+    ]
+    if evidence:
+        lines += ["", "### Evidence", "", redact_secrets(evidence)]
+    lines += [
+        "",
+        "## Merge Danger",
+        f"- **Door**: {redact_secrets(door)}",
+        f"- **Blast Radius**: {redact_secrets(blast_radius)}",
     ]
     if auth_lines:
         lines += ["", "## Active Gate/Test Authorizations", *auth_lines]

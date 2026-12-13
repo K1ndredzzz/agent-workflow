@@ -51,6 +51,30 @@ assert {token!r} not in patch
 assert "<REDACTED_SECRET>" in patch
 """)
 
+    def test_worker_prompt_guides_summary_without_changing_result_contract(self) -> None:
+        prompt = review.build_worker_prompt(
+            "K1N-99", Path("/run/brief.md"), "make verify",
+            allow_gate_edits=False, standard_paths=[Path("/run/baseline/AGENTS.md")],
+            feedback="Address the public behavior.",
+        )
+        for fragment in (
+            "Keep `summary` concise and behavior-focused",
+            "before/after verification evidence",
+            "smallest visual or structural view",
+            "verification commands and observed results in `tests_run`",
+            "`Door: two-way` or `Door: one-way`",
+            "`Blast Radius: <scope>`",
+            "Read `/run/brief.md`",
+            "`/run/baseline/AGENTS.md`",
+            "Do NOT modify protected gate/policy files",
+            "Run `make verify` before finishing.",
+            "## TDD Reference",
+            "Address the public behavior.",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, prompt)
+        self.assertTrue(prompt.endswith("Return ONLY a JSON object matching the required schema.\n"))
+
     def test_review_redacts_deleted_json_authorization_credentials(self) -> None:
         token = "synthetic_pd_tok_987654321"
         settings_json = json.dumps(
@@ -403,6 +427,97 @@ print(responses[command])
             self.assertFalse(line.startswith("    "), f"Broken 4-space codeblock indent: {line!r}")
         self.assertNotIn(token_prefix, body)
         self.assertIn("<REDACTED_SECRET>", body)
+
+    def _pr_body(self, summary: str = "Updated the draft.", **options) -> str:
+        return publish.build_pr_body(
+            {"identifier": "K1N-99", "title": "Update drafts"},
+            "a" * 40,
+            harness.parse_harness_spec("codex:sol"),
+            harness.parse_harness_spec("agy:neon"),
+            summary,
+            ["python3 -m unittest tests.test_review_publish"],
+            {"ran": True, "command": "make verify", "passed": True},
+            {"standards": {}, "spec": {}},
+            [],
+            **options,
+        )
+
+    def test_pr_merge_danger_defaults_to_two_way(self) -> None:
+        body = self._pr_body(gate_authorizations={
+            "cli_allow_gate_edits": False,
+            "cli_allow_test_edits": False,
+            "brief_gate_patterns": [],
+            "brief_test_patterns": [],
+        })
+        self.assertIn(
+            "## Merge Danger\n- **Door**: Two-way\n- **Blast Radius**: Changed paths in this PR.\n",
+            body,
+        )
+
+    def test_pr_merge_danger_escalates_for_active_authorizations(self) -> None:
+        for kind, scope in (
+            ("cli_allow_gate_edits", True),
+            ("cli_allow_test_edits", True),
+            ("brief_gate_patterns", ["Makefile"]),
+            ("brief_test_patterns", ["tests/test_workflow.py"]),
+        ):
+            with self.subTest(kind=kind):
+                body = self._pr_body(gate_authorizations={kind: scope})
+                self.assertIn(
+                    "## Merge Danger\n- **Door**: One-way (protected gate/test paths authorized)\n"
+                    "- **Blast Radius**: Changed paths and the gate/test scope authorized below.\n",
+                    body,
+                )
+                self.assertIn("\n## Active Gate/Test Authorizations\n", body)
+
+    def test_pr_merge_danger_uses_worker_hints_before_defaults(self) -> None:
+        token = "lin_api_" + "SYNTHETIC" * 3
+        body = self._pr_body(
+            f"Updated the draft.\nDoor: two-way\nBlast Radius: Draft PRs for {token}",
+            gate_authorizations={"cli_allow_gate_edits": True},
+        )
+        self.assertIn(
+            "## Merge Danger\n- **Door**: Two-way\n- **Blast Radius**: Draft PRs for <REDACTED_SECRET>\n",
+            body,
+        )
+        self.assertNotIn(token, body)
+
+    def test_pr_merge_danger_prefers_explicit_values_and_redacts_them(self) -> None:
+        token = "lin_api_" + "SYNTHETIC" * 3
+        body = self._pr_body(
+            "Updated the draft.\nDoor: two-way\nBlast Radius: Draft PRs only",
+            merge_danger={"door": "one-way", "blast_radius": f"Publishing repository {token}"},
+        )
+        self.assertIn(
+            "## Merge Danger\n- **Door**: One-way\n- **Blast Radius**: Publishing repository <REDACTED_SECRET>\n",
+            body,
+        )
+        self.assertNotIn(token, body)
+
+    def test_pr_merge_danger_uses_authorized_default_for_unknown_explicit_door(self) -> None:
+        body = self._pr_body(
+            merge_danger={"door": "unknown"},
+            gate_authorizations={"cli_allow_gate_edits": True},
+        )
+        self.assertIn(
+            "## Merge Danger\n- **Door**: One-way (protected gate/test paths authorized)\n"
+            "- **Blast Radius**: Changed paths and the gate/test scope authorized below.\n",
+            body,
+        )
+
+    def test_pr_verification_combines_gate_worker_tests_and_redacted_evidence(self) -> None:
+        token = "lin_api_" + "SYNTHETIC" * 3
+        body = self._pr_body(evidence=f"- Before: Draft omitted the verification details.\n- After: Verified draft {token}.")
+        self.assertIn(
+            "## Verification\n"
+            "- `make verify` -> **PASS**\n"
+            "- Worker tests run: python3 -m unittest tests.test_review_publish\n\n"
+            "### Evidence\n\n"
+            "- Before: Draft omitted the verification details.\n"
+            "- After: Verified draft <REDACTED_SECRET>.\n",
+            body,
+        )
+        self.assertNotIn(token, body)
 
     def test_pr_feedback_trust_filter(self) -> None:
         with tempfile.TemporaryDirectory() as td:
