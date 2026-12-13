@@ -26,6 +26,7 @@ _VENDOR_PREFIXES = {
 }
 _CATALOG_ID = re.compile(r"[A-Za-z0-9][\w.+:@-]*(?:/[A-Za-z0-9][\w.+:@-]*)*")
 _GPT_VERSION = re.compile(r"gpt-([0-9]+(?:\.[0-9]+)*)", re.I)
+_DEFAULT_PROVIDER = "sub2api"
 
 
 @dataclass(frozen=True)
@@ -191,14 +192,19 @@ def _parse_harness_spec(raw: str, catalog: _GptCatalog | None) -> HarnessSpec:
         else:
             model = ranked[0]
         available = catalog.live_models.get(harness, ())
-        model = next((entry for entry in available if entry.rsplit("/", 1)[-1] == model), model)
+        default_model = f"{_DEFAULT_PROVIDER}/{model}"
+        model = min(
+            (entry for entry in available if entry.rsplit("/", 1)[-1] == model),
+            key=lambda entry: (entry != default_model, entry),
+            default=model,
+        )
         if not at and harness != "agy":
             effort = "xhigh"
     else:
         model = aliases.get(model, model)
 
     if harness in ("opencode", "pi") and "/" not in model:
-        model = f"sub2api/{model}"
+        model = f"{_DEFAULT_PROVIDER}/{model}"
     if harness == "agy" and effort == "med":
         effort = "medium"
     return HarnessSpec(harness, model, effort)

@@ -391,6 +391,18 @@ class TestModelDiscovery(IsolatedDispatchCase):
         (self.bin / "pi").unlink()
         self.assertEqual(models.discover_gpt_models(), ("gpt-6.3-astra", "gpt-6.2-sol"))
 
+    def test_live_shortcuts_prefer_sub2api_regardless_of_catalog_order(self) -> None:
+        catalogs = {
+            "opencode": ("openai/gpt-4.1", "sub2api/gpt-4.1"),
+            "pi": ("azure gpt-4.1 128K 32K yes yes", "sub2api gpt-4.1 128K 32K yes yes"),
+        }
+        for name, rows in catalogs.items():
+            for ordered_rows in (rows, rows[::-1]):
+                with self.subTest(harness=name, rows=ordered_rows):
+                    self.write_catalog(name, "\n".join(ordered_rows))
+                    self.assertEqual(models.parse_harness_spec(f"{name}:latest").label,
+                                     f"{name}:sub2api/gpt-4.1@xhigh")
+
     def test_live_shortcuts_keep_the_reporting_harness_provider(self) -> None:
         self.write_catalog("opencode", "openai/gpt-4.1")
         self.assertEqual(models.parse_harness_spec("opencode:latest").label, "opencode:openai/gpt-4.1@xhigh")
