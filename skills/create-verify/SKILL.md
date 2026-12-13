@@ -19,7 +19,7 @@ Write `.agents/skills/verify-<app>/SKILL.md` with `name` and `description` front
 - **Launch** Start an isolated instance using the repo's normal entry point. Record the instance address or path and the identifiers needed to clean up resources created by this run.
 - **Doctor** Check required tools and fixtures, confirm the selected driver can reach the intended instance, and report missing prerequisites or failed readiness checks.
 - **Drive** Follow a selected journey through the actual user interface and compare what happens with the expected result.
-- **Empirical Evidence** Save what was observed, such as screenshots, command output, or a trace, with the journey result. Redact sensitive values and keep the evidence outside paths scheduled for removal.
+- **Empirical Evidence** Filter sensitive values from stdout and stderr before writing command output to any file or log. Mask sensitive fields before capturing screenshots or recording traces. Save the resulting evidence with the journey result outside paths scheduled for removal.
 - **Cleanup** On success or failure, tear down only the instances and resources created by the run. Verify the proof artifacts still exist and give their paths.
 
 Before handing off, follow the generated skill end to end on an isolated instance with a representative journey. Confirm the expected result, cleanup, and the evidence's availability after cleanup. Fix gaps and rerun until the workflow is proven, or report the concrete blocker and the evidence collected.
