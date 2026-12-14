@@ -84,12 +84,17 @@ def _probe_catalog(harness: str) -> tuple[str, ...]:
     if not executable:
         return ()
     arg = "--list-models" if harness == "pi" else "models"
+    extra_env: dict[str, str] | None = None
+    if harness == "pi":
+        pi_dir = os.environ.get("PI_CODING_AGENT_DIR", "").strip()
+        if pi_dir:
+            extra_env = {"PI_CODING_AGENT_DIR": str(Path(pi_dir).expanduser().resolve())}
     try:
         # Harness startup can migrate project files even for a catalog listing.
         with tempfile.TemporaryDirectory(prefix="agent-dispatch-probe-") as probe_cwd:
             result = run_cmd(
                 [os.path.abspath(executable), arg], cwd=Path(probe_cwd),
-                env_role="probe", timeout=10 if harness == "agy" else 5,
+                env_role="probe", extra_env=extra_env, timeout=10 if harness == "agy" else 5,
             )
     except (OSError, subprocess.TimeoutExpired):
         return ()

@@ -564,6 +564,28 @@ print((Path(os.environ["PI_CODING_AGENT_DIR"]) / "catalog").read_text())
                                  "  /opt/pi/docs/providers.md")
         self.assertEqual(models.discover_models()["pi"], [])
 
+    def test_pi_probe_resolves_relative_profile_dir_across_temp_cwd(self) -> None:
+        caller_dir = self.sandbox / "caller"
+        profile_dir = caller_dir / "pi-profile"
+        profile_dir.mkdir(parents=True)
+        (profile_dir / "marker.txt").write_text("ok", encoding="utf-8")
+        _write_exec(
+            self.bin / "pi",
+            f"#!{sys.executable}\n"
+            "import os, pathlib\n"
+            "p = pathlib.Path(os.environ['PI_CODING_AGENT_DIR'])\n"
+            "assert p.is_absolute() and (p / 'marker.txt').is_file(), f'bad profile dir: {p}'\n"
+            "assert pathlib.Path.cwd() != p.parent\n"
+            "print('sub2api gpt-8.2-sol')\n",
+        )
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(caller_dir)
+            with mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": "./pi-profile"}):
+                self.assertEqual(models.discover_models()["pi"], ["sub2api/gpt-8.2-sol"])
+        finally:
+            os.chdir(old_cwd)
+
     def test_default_resolution_uses_explicit_then_environment_then_catalog(self) -> None:
         cache = self.codex_home / "models_cache.json"
         cache.write_text(json.dumps({"models": [
