@@ -6,32 +6,39 @@ disable-model-invocation: true
 
 # Retro (Environment & Guardrail Improvement)
 
-Inspect recent session transcripts, Run Directory logs, Git history, or PR review findings. Rank recurring mistakes by frequency, cost, and the risk of false positives.
+Read primary sources for the target session (transcripts, Run Directory logs, Git history, or PR review findings). Assume every contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles. Design the repo so a change that looks right from one file is right for the whole repo.
+
+## Where to Look
+
+Scan for recurring mistakes and environment friction across seven lenses:
+
+- **Navigation:** hidden file dependencies or slow discovery that a short navigation pointer would fix.
+- **Automated checks:** mistakes a linter, type check, test, or CI hook should have caught (including existing checks that sit unwired).
+- **Coding standards:** classify first — mechanical violations get a deterministic check; reserve `CODING_STANDARDS.md` for genuine judgment calls enforced at review (where context pressure is lowest).
+- **Global `AGENTS.md`:** bloated always-on instructions that belong in checks, `CODING_STANDARDS.md`, or on-demand skills.
+- **Tool economy:** expensive or token-heavy CLI/MCP calls that can be streamlined.
+- **No-ops:** steering prose that does not change agent behavior.
+- **Information access:** missing logs, read-only diagnostics, or runtime visibility that blocked the agent.
 
 ## Inverted Pyramid
 
-Choose the first level that prevents the demonstrated mistake at a reasonable cost.
+Choose the highest level that prevents the demonstrated mistake at a reasonable cost:
 
-1. **Architecture** makes the unsafe or incorrect path unavailable.
-2. **Types** make invalid inputs and states unrepresentable.
-3. **Actionable Lint or CI Check** catches a mechanical violation and tells the author where and how to fix it.
-4. **Behavior Tests** protect an observable contract at its public seam.
-5. **Docs Last** records judgment calls and context the earlier levels cannot enforce.
+1. **Architecture** — give each state one owner and each task one supported way; delete old paths an agent would copy.
+2. **Types** — make invalid inputs and states unrepresentable.
+3. **Actionable Lint or CI Check** — catch mechanical violations with an error that names the file, type, or function to use instead.
+4. **Behavior Tests** — protect an observable contract at its public seam.
+5. **Docs Last** — record only irreducible judgment calls; nothing fails when an agent skips prose.
 
-Prove each new deterministic check detects a real past mistake. Run it against the original revision or replay the actual failure as a fixture. Record the targeted failure on the broken case and the pass on the fixed case.
+Prove each new deterministic check fails on a real past mistake (original revision or replay fixture) and passes on the fix.
 
 ## No-Prose Audit
 
-1. Inventory agent-doc bytes by file and total for the audit scope, including applicable host rules, `AGENTS.md`, skills, and their references.
-2. Move mechanical rules to deterministic checks and prove them against past mistakes. Delete duplicate prose where configuration or verified checks already enforce the rule.
-3. For disputed prose, ablate the specific passage. Give fresh sessions the same representative task with and without the passage, then compare behavior against the same success criteria. Keep the smallest wording that changes the outcome. Record byte totals before and after.
+1. Inventory agent-doc bytes by file and total across host rules, `AGENTS.md`, skills, and references.
+2. Move mechanical rules to proven checks and delete duplicate prose completely.
+3. For disputed prose, ablate the passage on a representative task with fresh sessions and keep only wording that changes the outcome. Record bytes before and after.
 
-Reduce **context load** by keeping entrypoints short and linking to one authoritative reference with a cue for when to open it. Reduce **cognitive load** by giving retained instructions one clear action, its trigger, and any necessary exception. Use glossary terms and put detailed examples where the relevant task will find them.
+## Applying Approved Changes
 
-## Applying Approved Governance Changes
-
-- Apply approved edits to Protected Paths interactively or on a dedicated ticket with Authorized Gate/Test Changes.
-- Run the repository's verification command, `make verify` for `agent-workflow`.
-
-## Output
-Present ranked candidates with the past failure, proposed control, and verification evidence. Apply the approved changes.
+- Apply approved edits to Protected Paths interactively or on a dedicated ticket with Authorized Gate/Test Changes, then run the repo's verification command (`make verify` for `agent-workflow`).
+- Present ranked candidates with the past failure, chosen level (and why a higher level did not work), and verification evidence. Apply what the user approves.
