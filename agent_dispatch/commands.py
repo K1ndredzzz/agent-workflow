@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import models
 from .brief import render_issue_snapshot, snapshot_baseline_standards
 from .config import _cache_root, _worktree_cache_path, assert_required_rubrics_loaded
 from .git_ops import (
@@ -21,11 +22,10 @@ from .git_ops import (
     repo_cache_key,
     ticket_lock_path,
 )
-from .harness import default_reviewer_for, parse_harness_spec
 from .linear import LinearClient, resolve_linear_auth, resolve_project
-from .maintenance import cmd_cleanup, cmd_doctor, cmd_status
+from .maintenance import cmd_cleanup, cmd_doctor, cmd_models, cmd_status
 from .pipeline import execute_ticket
-from .process import atomic_write_text, file_lock, git_cmd, log, run_cmd, sha256_file
+from .process import atomic_write_text, file_lock, git_cmd, run_cmd, sha256_file
 from .publish import (
     COMPLETED_STAGES,
     PUBLISH_STAGES,
@@ -43,10 +43,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     repo_root = get_repo_root(args.repo)
     client = LinearClient(resolve_linear_auth())
     repo_project = None if args.skip_project_check else resolve_project(client, repo_root, args.project)
-    worker = parse_harness_spec(args.worker)
-    reviewer = parse_harness_spec(args.reviewer) if args.reviewer else default_reviewer_for(worker)
-    if worker.vendor == reviewer.vendor:
-        log(f"Warning: worker ({worker.label}) and reviewer ({reviewer.label}) share vendor '{worker.vendor}'.")
+    worker, reviewer = models.resolve_worker_and_reviewer(args.worker, args.reviewer)
     res = execute_ticket(
         client,
         repo_root,
@@ -364,7 +361,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     if not run_cmd(git_cmd("diff", "-z", "--name-only", f"{base_sha}..{candidate_sha}", attr_source=base_sha), cwd=repo_root, check=True, env_role="orchestrator").stdout.strip("\x00"):
         raise RuntimeError(f"Empty diff between {base_sha[:8]} and {candidate_sha[:8]}.")
 
-    reviewer = parse_harness_spec(args.reviewer or "agy:neon")
+    reviewer = models.resolve_standalone_reviewer(args.reviewer)
     run_dir = _cache_root() / "reviews" / f"{repo_cache_key(repo_root)}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     run_dir.mkdir(parents=True, exist_ok=True)
     auth_brief: Path | None = None

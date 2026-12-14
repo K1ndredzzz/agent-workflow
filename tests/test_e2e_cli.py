@@ -22,6 +22,56 @@ BIN_PATH = WORKFLOW_ROOT / "bin" / "agent-dispatch"
 
 
 class TestCLIEntrypoint(IsolatedDispatchCase):
+    def test_models_reports_redacted_catalogs_without_writable_cache_or_repo(self) -> None:
+        fake_bin = self.sandbox / "bin"
+        fake_bin.mkdir()
+        (self.sandbox / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-8.1-astra", "visibility": "list"},
+        ]}))
+        secret = "synthetic" + "-catalog-key"
+        env = dict(os.environ, PATH=str(fake_bin), CODEX_HOME=str(self.sandbox), GH_TOKEN=secret,
+                   AGENT_DISPATCH_CACHE_ROOT=os.devnull)
+        for name, output in (
+            ("agy", "gemini-4-neon-xhigh  Gemini Neon"),
+            ("opencode", f"openai/gpt-7.9-sol\nother/{secret}"),
+            ("pi", "azure gpt-8.0-sol 128K 32K yes yes"),
+        ):
+            arg = "--list-models" if name == "pi" else "models"
+            _write_exec(fake_bin / name, f"""#!{sys.executable}
+import os, sys
+assert sys.argv[1:] == [{arg!r}]
+assert not os.listdir() and "GH_TOKEN" not in os.environ
+print({output!r})
+""")
+        cmd = [sys.executable, "-B", str(BIN_PATH), "models"]
+        result = subprocess.run(cmd, cwd=self.sandbox, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["codex"], ["gpt-8.1-astra"])
+        self.assertEqual(data["agy"], ["gemini-4-neon-xhigh"])
+        self.assertEqual(data["opencode"], ["openai/gpt-7.9-sol", "other/<REDACTED_SECRET>"])
+        self.assertEqual(data["pi"], ["azure/gpt-8.0-sol"])
+        self.assertEqual(data["defaults"], {
+            "worker": "codex:gpt-8.1-astra@xhigh",
+            "reviewer": "codex:gpt-8.0-sol@xhigh",
+            "standalone_reviewer": "codex:gpt-8.0-sol@xhigh",
+        })
+
+    def test_models_tolerates_missing_and_failed_harnesses(self) -> None:
+        _write_exec(self.sandbox / "opencode", "#!/bin/sh\necho openai/gpt-99-astra\nexit 1\n")
+        result = subprocess.run(
+            [sys.executable, "-B", str(BIN_PATH), "models", "--repo", str(self.sandbox)],
+            cwd=self.sandbox, env=dict(os.environ, PATH=str(self.sandbox)), capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        for name in ("codex", "agy", "opencode", "pi"):
+            self.assertEqual(data[name], [])
+        self.assertEqual(data["defaults"]["worker"], "codex:gpt-6.3-astra@xhigh")
+        self.assertEqual(data["defaults"]["reviewer"], "codex:gpt-6.2-sol@xhigh")
+        self.assertFalse((self.sandbox / "cache").exists())
+
     def test_cli_starts_directly_and_through_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             link = Path(td) / "agent-dispatch"
@@ -55,8 +105,8 @@ class TestEndToEndCLIFaultInjection(IsolatedDispatchCase):
         codex_home = self.root / "codex"
         codex_home.mkdir()
         (codex_home / "models_cache.json").write_text(json.dumps({"models": [
-            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
-            {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2},
+            {"slug": "gpt-7.4-astra", "visibility": "list", "priority": 1},
+            {"slug": "gpt-7.3-sol", "visibility": "list", "priority": 2},
         ]}), encoding="utf-8")
         self.enterContext(mock.patch.dict(os.environ, {"CODEX_HOME": str(codex_home)}))
         self.fake_bin = self.root / "fakebin"
@@ -238,6 +288,7 @@ finish(res)
 import json, os, re, sys
 from pathlib import Path
 
+Path(__file__).with_suffix(".called").touch()
 assert os.environ.get("AGENT_DISPATCH_CHILD") == "1", "Missing anti-nesting env"
 assert "LINEAR_API_KEY" not in os.environ, "LINEAR_API_KEY leaked to agy!"
 assert "CODEX_SUB2API_API_KEY" not in os.environ, "CODEX key leaked to agy!"
@@ -357,6 +408,33 @@ sys.exit(1)
             env=env,
         )
 
+    def test_run_flags_override_environment_and_preserve_agy_review_traces(self) -> None:
+        for issue in ("TST-ENV", "TST-FLAGS"):
+            self.linear_state.add_issue(issue, "Feature", "Work", labels=["agent-ready"])
+        env = {"AGENT_DISPATCH_WORKER": "codex:sol@high", "AGENT_DISPATCH_REVIEWER": "codex:sol@low"}
+        result = self._run_cli(["run", "TST-ENV", "--no-push", "--skip-baseline"], extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual([s["model"] for s in json.loads(result.stdout)["sessions"]], [
+            "codex:gpt-7.3-sol@high", "codex:gpt-7.3-sol@low", "codex:gpt-7.3-sol@low",
+        ])
+        self.assertIn("Warning:", result.stderr)
+        self.assertIn("same model", result.stderr)
+
+        result = self._run_cli([
+            "run", "TST-FLAGS", "--no-push", "--skip-baseline",
+            "--worker", "codex:astra@medium", "--reviewer", "agy:neon",
+        ], extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertNotIn("Warning:", result.stderr)
+        worker, *reviewers = json.loads(result.stdout)["sessions"]
+        self.assertEqual(worker["model"], "codex:gpt-7.4-astra@medium")
+        self.assertCountEqual([s["conversation_id"] for s in reviewers], [
+            "aaaaaaaa-bbbb-cccc-dddd-000000000001", "aaaaaaaa-bbbb-cccc-dddd-000000000002",
+        ])
+        for session in reviewers:
+            self.assertTrue(session["read_only"])
+            self.assertEqual(session["model"], "agy:gemini-4-neon-xhigh")
+
     def test_missing_origin_fails_preflight_before_claim_but_permits_local_run(self) -> None:
         self.linear_state.add_issue("TST-O", "Work", "## Touches\n- src", labels=["agent-ready"])
         _git(self.repo, "remote", "remove", "origin")
@@ -444,7 +522,17 @@ sys.exit(1)
         _git(self.repo, "commit", "-am", "feature")
         result = self._run_cli(["review", "--base", "trunk"])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["base_sha"], _git(self.repo, "rev-parse", "trunk"))
+        data = json.loads(result.stdout)
+        self.assertEqual(data["base_sha"], _git(self.repo, "rev-parse", "trunk"))
+        self.assertEqual(data["reviewer"], "codex:gpt-7.3-sol@xhigh")
+        self.assertTrue(data["sessions"][0]["read_only"])
+        self.assertFalse((self.fake_bin / "agy.called").exists())
+        inventory = self._run_cli(["models"], extra_env={"PATH": os.defpath})
+        self.assertEqual(inventory.returncode, 0, inventory.stderr)
+        self.assertEqual(data["reviewer"], json.loads(inventory.stdout)["defaults"]["standalone_reviewer"])
+        override = self._run_cli(["review", "--base", "trunk"], extra_env={"AGENT_DISPATCH_REVIEWER": "codex:astra"})
+        self.assertEqual(override.returncode, 0, override.stderr)
+        self.assertEqual(json.loads(override.stdout)["reviewer"], "codex:gpt-7.4-astra@xhigh")
 
     def test_run_fetches_current_base_with_restricted_refspec(self) -> None:
         issue = self.linear_state.add_issue("TST-REF", "Feature", "Work", labels=["agent-ready"])
@@ -682,8 +770,12 @@ sys.exit(rc)
         self.assertEqual(len(out1["sessions"]), 3)  # 1 worker + 2 review axes
         worker, *reviewers = out1["sessions"]
         self.assertFalse(worker["read_only"])
+        self.assertEqual(worker["model"], "codex:gpt-7.4-astra@xhigh")
+        self.assertFalse((self.fake_bin / "agy.called").exists())
+        self.assertNotIn("Warning:", res1.stderr)
         for reviewer in reviewers:
             self.assertEqual(reviewer["harness"], "codex")
+            self.assertEqual(reviewer["model"], "codex:gpt-7.3-sol@xhigh")
             self.assertTrue(reviewer["read_only"])
             self.assertNotEqual(worker["model"], reviewer["model"])
 
@@ -876,6 +968,10 @@ sys.exit(rc)
                 release.touch()
             one = first.result(timeout=30)
             self.assertEqual(one.returncode, 0, one.stderr + one.stdout)
+            sessions = json.loads(one.stdout)["results"][0]["sessions"]
+            self.assertEqual([s["model"] for s in sessions], [
+                "codex:gpt-7.4-astra@xhigh", "codex:gpt-7.3-sol@xhigh", "codex:gpt-7.3-sol@xhigh",
+            ])
         # The local lock is released. The other parent's In Review ticket still owns this resource.
         retry = self._run_cli(["spec", "SPEC-2", "--skip-baseline"])
         self.assertEqual(retry.returncode, 0, retry.stderr)
@@ -1098,6 +1194,12 @@ sys.exit(rc)
         self.assertEqual(res1.returncode, 0, res1.stderr + res1.stdout)
         out1 = json.loads(res1.stdout)
         self.assertEqual(out1["dispatched"], 2)
+        self.assertNotIn("Warning:", res1.stderr)
+        self.assertFalse((self.fake_bin / "agy.called").exists())
+        for result in out1["results"]:
+            self.assertEqual([s["model"] for s in result["sessions"]], [
+                "codex:gpt-7.4-astra@xhigh", "codex:gpt-7.3-sol@xhigh", "codex:gpt-7.3-sol@xhigh",
+            ])
         statuses = {r["issue"]: r["status"] for r in out1["results"]}
         self.assertEqual(statuses, {"TST-P1": "passed", "TST-P2": "passed"}, out1)
         self.assertEqual([d["id"] for d in out1["deferred_for_next_wave"]], ["TST-P3"])

@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import models
 from .brief import parse_touches
 from .config import PRELOADED_REFS, SKILLS_ROOT, _cache_root, _worktree_cache_path
 from .gates import detect_verify_command
@@ -27,6 +28,11 @@ from .linear import LinearClient, resolve_linear_auth, resolve_project
 from .process import file_lock, find_harness_binary, git_cmd, is_locked, run_cmd
 from .scheduler import collect_runnable_tickets
 from .secrets import redact_secrets, safe_json
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    print(safe_json(models.discover_models(), indent=2, ensure_ascii=False))
+    return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:

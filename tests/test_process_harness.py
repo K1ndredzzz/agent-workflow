@@ -115,6 +115,25 @@ class TestProcessRuntime(IsolatedDispatchCase):
                 self.assertNotIn("GH_TOKEN", codex_env)
                 self.assertNotIn("SSH_AUTH_SOCK", codex_env)
 
+    def test_probe_env_keeps_profiles_without_credentials_or_cache_writes(self) -> None:
+        private = {
+            "LINEAR_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CODEX_SUB2API_API_KEY", "SSH_AUTH_SOCK",
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_COUNT", "GIT_TRACE", "GIT_ASKPASS",
+            "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI",
+        }
+        profile = str(self.sandbox / "pi-profile")
+        with mock.patch.dict(os.environ, dict.fromkeys(private, "synthetic"), PI_CODING_AGENT_DIR=profile):
+            env = process.build_child_env(role="probe")
+        self.assertFalse((self.sandbox / "cache").exists())
+        self.assertFalse(private & env.keys())
+        self.assertEqual(env["HOME"], str(self.sandbox))
+        self.assertEqual(env["PI_CODING_AGENT_DIR"], profile)
+        self.assertEqual(env["AGENT_DISPATCH_CHILD"], "1")
+        self.assertEqual(env["GH_CONFIG_DIR"], os.devnull)
+        self.assertEqual({k: v for k, v in env.items() if k.startswith("GIT_")}, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+        })
+
     def test_codex_host_session_is_stripped_from_child_roles(self) -> None:
         session = {"CODEX_THREAD_ID": "parent-thread", "CODEX_SANDBOX": "1", "CODEX_CI": "1"}
         key = "synthetic-codex-model-credential"
@@ -359,6 +378,79 @@ class TestModelDiscovery(IsolatedDispatchCase):
     def write_catalog(self, name: str, output: str, *, exit_code: int = 0) -> None:
         _write_exec(self.bin / name, f"#!{sys.executable}\nprint({output!r})\nraise SystemExit({exit_code})\n")
 
+    def write_transient_catalogs(self) -> None:
+        for name, row in (("opencode", "openai/gpt-8.1-astra"), ("pi", "azure gpt-8.0-sol")):
+            _write_exec(self.bin / name, f"""#!{sys.executable}
+from pathlib import Path
+calls = Path(__file__).with_suffix(".calls")
+with calls.open("a") as log:
+    print("probe", file=log)
+if len(calls.read_text().splitlines()) > 1:
+    raise SystemExit(1)
+print({row!r})
+""")
+
+    def assert_single_probe_per_harness(self) -> None:
+        for name in ("opencode", "pi"):
+            self.assertEqual((self.bin / f"{name}.calls").read_text(), "probe\n")
+
+    def test_literal_overrides_do_not_start_optional_harnesses(self) -> None:
+        self.write_transient_catalogs()
+        worker, reviewer = models.resolve_worker_and_reviewer("codex:gpt-7.1-astra", "agy:neon")
+        self.assertEqual(worker.label, "codex:gpt-7.1-astra")
+        self.assertEqual(reviewer.label, "agy:gemini-4-neon-xhigh")
+        self.assertEqual(list(self.bin.glob("*.calls")), [])
+
+    def test_pair_uses_one_live_snapshot_for_both_roles(self) -> None:
+        self.write_transient_catalogs()
+        worker, reviewer = models.resolve_worker_and_reviewer()
+        self.assertEqual(worker.label, "codex:gpt-8.1-astra@xhigh")
+        self.assertEqual(reviewer.label, "codex:gpt-8.0-sol@xhigh")
+        self.assert_single_probe_per_harness()
+
+    def test_standalone_uses_one_snapshot_for_default_worker_and_reviewer(self) -> None:
+        self.write_transient_catalogs()
+        reviewer = models.resolve_standalone_reviewer()
+        self.assertEqual(reviewer.label, "codex:gpt-8.0-sol@xhigh")
+        self.assert_single_probe_per_harness()
+
+    def test_inventory_reuses_live_catalogs_for_all_defaults(self) -> None:
+        self.write_transient_catalogs()
+        with mock.patch.dict(os.environ, AGENT_DISPATCH_WORKER="pi:sol"):
+            inventory = models.discover_models()
+        self.assertEqual(inventory["defaults"], {
+            "worker": "pi:azure/gpt-8.0-sol@xhigh",
+            "reviewer": "codex:gpt-8.1-astra@xhigh",
+            "standalone_reviewer": "codex:gpt-8.1-astra@xhigh",
+        })
+        self.assert_single_probe_per_harness()
+
+    def test_standalone_reviewer_override_is_independent_of_worker_settings(self) -> None:
+        with mock.patch.dict(os.environ, AGENT_DISPATCH_WORKER="unknown", AGENT_DISPATCH_REVIEWER="agy:neon"):
+            self.assertEqual(models.resolve_standalone_reviewer().label, "agy:gemini-4-neon-xhigh")
+            self.assertEqual(models.resolve_standalone_reviewer("codex:gpt-8.1").label, "codex:gpt-8.1")
+
+    def test_single_family_cache_keeps_worker_and_finds_live_reviewer(self) -> None:
+        (self.codex_home / "models_cache.json").write_text(json.dumps({"models": [
+            {"visibility": "list", "slug": "gpt-7.9-astra"},
+            {"visibility": "list", "slug": "gpt-7.8-astra"},
+        ]}))
+        self.write_transient_catalogs()
+        worker, reviewer = models.resolve_worker_and_reviewer()
+        self.assertEqual(worker.label, "codex:gpt-7.9-astra@xhigh")
+        self.assertEqual(reviewer.label, "codex:gpt-8.0-sol@xhigh")
+        self.assert_single_probe_per_harness()
+
+    def test_single_family_uses_distinct_static_reviewer_when_live_catalogs_cannot(self) -> None:
+        (self.codex_home / "models_cache.json").write_text(json.dumps({"models": [
+            {"visibility": "list", "slug": "gpt-9.1-astra"},
+        ]}))
+        self.write_catalog("opencode", "openai/gpt-9.0-astra")
+        self.write_catalog("pi", "azure gpt-8.0-sol", exit_code=1)
+        worker, reviewer = models.resolve_worker_and_reviewer()
+        self.assertEqual(worker.label, "codex:gpt-9.1-astra@xhigh")
+        self.assertEqual(reviewer.label, "codex:gpt-6.2-sol@xhigh")
+
     def test_codex_cache_ranks_priority_then_descending_numeric_version(self) -> None:
         rows = [
             {"slug": "gpt-6.9-sol", "priority": 2},
@@ -417,6 +509,31 @@ class TestModelDiscovery(IsolatedDispatchCase):
         self.assertEqual(inventory["default_worker"], "pi:azure/gpt-4.0-sol@high")
         self.assertEqual(inventory["default_reviewer"], "opencode:openai/gpt-4.1@xhigh")
 
+    def test_probes_use_empty_directories_and_keep_the_pi_profile(self) -> None:
+        commands = self.sandbox / ".pi" / "commands"
+        commands.mkdir(parents=True)
+        profile = self.sandbox / "profile"
+        profile.mkdir()
+        (profile / "catalog").write_text("azure gpt-7.9-sol")
+        _write_exec(self.bin / "pi", f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+assert sys.argv[1:] == ["--list-models"]
+commands = Path(".pi/commands")
+if commands.exists():
+    commands.rename(".pi/prompts")
+assert not list(Path.cwd().iterdir())
+assert os.environ["GH_CONFIG_DIR"] == os.devnull
+print((Path(os.environ["PI_CODING_AGENT_DIR"]) / "catalog").read_text())
+""")
+        self.write_catalog("agy", "gemini-4-neon-xhigh  Gemini 4 Neon\nclaude-opus-5-5-high  Claude Opus")
+        with contextlib.chdir(self.sandbox), mock.patch.dict(os.environ, PI_CODING_AGENT_DIR=str(profile)):
+            inventory = models.discover_models()
+        self.assertTrue(commands.is_dir())
+        self.assertEqual(inventory["pi"], ["azure/gpt-7.9-sol"])
+        self.assertEqual(inventory["agy"], ["gemini-4-neon-xhigh", "claude-opus-5-5-high"])
+        self.assertFalse((self.sandbox / "cache").exists())
+
     def test_inventory_redacts_catalogs_and_reports_resolved_defaults(self) -> None:
         self.write_catalog("agy", "gemini-4-neon-xhigh\nclaude-opus-5-5-high")
         secret = "synthetic" + "-catalog-credential"
@@ -431,10 +548,15 @@ class TestModelDiscovery(IsolatedDispatchCase):
             "pi": ["sub2api/gpt-7.12-astra"],
             "default_worker": "codex:gpt-7.12-astra@xhigh",
             "default_reviewer": "codex:gpt-7.9-sol@xhigh",
+            "defaults": {
+                "worker": "codex:gpt-7.12-astra@xhigh",
+                "reviewer": "codex:gpt-7.9-sol@xhigh",
+                "standalone_reviewer": "codex:gpt-7.9-sol@xhigh",
+            },
         })
 
     def test_inventory_ignores_a_timed_out_probe(self) -> None:
-        _write_exec(self.bin / "agy", f"#!{sys.executable}\nimport time\ntime.sleep(10)\n")
+        _write_exec(self.bin / "agy", f"#!{sys.executable}\nimport time\ntime.sleep(12)\nprint('late-model')\n")
         self.assertEqual(models.discover_models()["agy"], [])
 
     def test_inventory_ignores_pi_no_models_diagnostic(self) -> None:

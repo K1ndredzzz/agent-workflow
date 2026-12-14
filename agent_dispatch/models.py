@@ -7,14 +7,16 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from math import inf
 from pathlib import Path
 from typing import Any
 
 from agent_dispatch import config
-from agent_dispatch.process import build_child_env, run_cmd
+from agent_dispatch.process import build_child_env, log, run_cmd
 from agent_dispatch.secrets import redact_data, redact_secrets
 
 
@@ -78,12 +80,17 @@ def _codex_catalog() -> dict[str, float]:
 
 
 def _probe_catalog(harness: str) -> tuple[str, ...]:
-    executable = shutil.which(harness, path=build_child_env(role="orchestrator")["PATH"])
+    executable = shutil.which(harness, path=build_child_env(role="probe")["PATH"])
     if not executable:
         return ()
     arg = "--list-models" if harness == "pi" else "models"
     try:
-        result = run_cmd([executable, arg], timeout=3)
+        # Harness startup can migrate project files even for a catalog listing.
+        with tempfile.TemporaryDirectory(prefix="agent-dispatch-probe-") as probe_cwd:
+            result = run_cmd(
+                [os.path.abspath(executable), arg], cwd=Path(probe_cwd),
+                env_role="probe", timeout=10 if harness == "agy" else 5,
+            )
     except (OSError, subprocess.TimeoutExpired):
         return ()
     if result.returncode:
@@ -94,7 +101,7 @@ def _probe_catalog(harness: str) -> tuple[str, ...]:
         fields = line.split()
         if harness == "pi" and len(fields) in (2, 6) and fields[:2] != ["provider", "model"]:
             candidate = f"{fields[0]}/{fields[1]}"
-        elif len(fields) == 1:
+        elif fields and (harness == "agy" or len(fields) == 1):
             candidate = fields[0]
         else:
             continue
@@ -127,48 +134,60 @@ class _GptCatalog:
     live_models: dict[str, tuple[str, ...]]
 
 
-def _discover_gpt(
-    codex: dict[str, float], live_models: dict[str, tuple[str, ...]] | None = None
-) -> _GptCatalog:
-    ranked = _rank_gpt(codex)
-    if ranked:
-        return _GptCatalog(ranked, {})
-    if live_models is None:
-        live_models = {harness: _probe_catalog(harness) for harness in ("opencode", "pi")}
-    ranked = _rank_live_gpt(live_models["opencode"], live_models["pi"])
-    return _GptCatalog(ranked or config.DEFAULT_GPT_FALLBACK_MODELS, live_models)
+@dataclass(frozen=True)
+class _CatalogSnapshot:
+    """Read each source at most once per resolution, only when needed."""
+
+    discovered_gpt: Sequence[str] | None = None
+
+    @cached_property
+    def codex(self) -> dict[str, float]:
+        return _codex_catalog()
+
+    @cached_property
+    def live_models(self) -> dict[str, tuple[str, ...]]:
+        return {harness: _probe_catalog(harness) for harness in ("opencode", "pi")}
+
+    @cached_property
+    def gpt(self) -> _GptCatalog:
+        if self.discovered_gpt is not None:
+            return _GptCatalog(tuple(self.discovered_gpt) or config.DEFAULT_GPT_FALLBACK_MODELS, {})
+        ranked = _rank_gpt(self.codex)
+        if len({_gpt_family(slug) for slug in ranked}) >= 2:
+            return _GptCatalog(ranked, {})
+        live = _rank_live_gpt(self.live_models["opencode"], self.live_models["pi"])
+        ranked = tuple(dict.fromkeys((*ranked, *live)))
+        return _GptCatalog(ranked or config.DEFAULT_GPT_FALLBACK_MODELS, self.live_models)
 
 
 def discover_gpt_models() -> tuple[str, ...]:
     """Rank GPT slugs from the Codex cache, live catalogs, or static defaults."""
-    return _discover_gpt(_codex_catalog()).slugs
+    return _CatalogSnapshot().gpt.slugs
 
 
 def discover_models() -> dict[str, Any]:
     """Return redacted public catalogs and the resolved Worker and Reviewer labels."""
-    codex = _codex_catalog()
-    agy = _probe_catalog("agy")
-    live_models = {harness: _probe_catalog(harness) for harness in ("opencode", "pi")}
-    catalog = _discover_gpt(codex, live_models)
-    worker = _resolve_worker(None, catalog)
-    reviewer = _resolve_reviewer(None, worker, catalog)
+    snapshot = _CatalogSnapshot()
+    worker, reviewer = _resolve_pair(None, None, snapshot)
     return redact_data({
-        "codex": list(codex),
-        "agy": list(agy),
-        **{harness: list(models) for harness, models in live_models.items()},
+        "codex": list(snapshot.codex),
+        "agy": list(_probe_catalog("agy")),
+        **{harness: list(models) for harness, models in snapshot.live_models.items()},
         "default_worker": worker.label,
         "default_reviewer": reviewer.label,
+        "defaults": {
+            "worker": worker.label,
+            "reviewer": reviewer.label,
+            "standalone_reviewer": reviewer.label,
+        },
     })
 
 
 def parse_harness_spec(raw: str, *, discovered_gpt: Sequence[str] | None = None) -> HarnessSpec:
-    catalog = None
-    if discovered_gpt is not None:
-        catalog = _GptCatalog(tuple(discovered_gpt) or config.DEFAULT_GPT_FALLBACK_MODELS, {})
-    return _parse_harness_spec(raw, catalog)
+    return _parse_harness_spec(raw, _CatalogSnapshot(discovered_gpt))
 
 
-def _parse_harness_spec(raw: str, catalog: _GptCatalog | None) -> HarnessSpec:
+def _parse_harness_spec(raw: str, snapshot: _CatalogSnapshot) -> HarnessSpec:
     spec, at, effort = raw.rpartition("@")
     if not at:
         spec, effort = raw, ""
@@ -183,8 +202,7 @@ def _parse_harness_spec(raw: str, catalog: _GptCatalog | None) -> HarnessSpec:
 
     aliases = config.HARNESS_ALIASES[harness]
     if model in ("", "latest", "astra", "sol"):
-        if catalog is None:
-            catalog = _discover_gpt(_codex_catalog())
+        catalog = snapshot.gpt
         ranked = catalog.slugs
         if model in ("astra", "sol"):
             suffix = f"-{model}"
@@ -224,25 +242,55 @@ def default_reviewer_for(worker: HarnessSpec, *, discovered_gpt: Sequence[str] |
     model = ranked[0]
     if worker.vendor == "openai":
         family = _gpt_family(worker.model)
-        model = next((slug for slug in ranked if _gpt_family(slug) != family), model)
+        candidates = (*ranked, *config.DEFAULT_GPT_FALLBACK_MODELS)
+        model = next((slug for slug in candidates if _gpt_family(slug) != family), model)
     return HarnessSpec("codex", model, "xhigh")
 
 
-def _resolve_worker(raw: str | None, catalog: _GptCatalog | None) -> HarnessSpec:
+def _resolve_worker(raw: str | None, snapshot: _CatalogSnapshot) -> HarnessSpec:
     selected = raw if raw is not None else os.environ.get("AGENT_DISPATCH_WORKER") or "codex"
-    return _parse_harness_spec(selected, catalog)
+    return _parse_harness_spec(selected, snapshot)
 
 
 def resolve_worker_spec(raw: str | None = None) -> HarnessSpec:
-    return _resolve_worker(raw, None)
+    return _resolve_worker(raw, _CatalogSnapshot())
 
 
-def _resolve_reviewer(raw: str | None, worker: HarnessSpec | None, catalog: _GptCatalog | None) -> HarnessSpec:
-    selected = raw if raw is not None else os.environ.get("AGENT_DISPATCH_REVIEWER") or None
+def _reviewer_override(raw: str | None) -> str | None:
+    return raw if raw is not None else os.environ.get("AGENT_DISPATCH_REVIEWER") or None
+
+
+def _resolve_reviewer(raw: str | None, worker: HarnessSpec | None, snapshot: _CatalogSnapshot) -> HarnessSpec:
+    selected = _reviewer_override(raw)
     if selected is None and worker is not None:
-        return default_reviewer_for(worker, discovered_gpt=catalog.slugs if catalog else None)
-    return _parse_harness_spec(selected if selected is not None else "codex", catalog)
+        return default_reviewer_for(worker, discovered_gpt=snapshot.gpt.slugs)
+    return _parse_harness_spec(selected if selected is not None else "codex", snapshot)
 
 
 def resolve_reviewer_spec(raw: str | None = None, *, worker: HarnessSpec | None = None) -> HarnessSpec:
-    return _resolve_reviewer(raw, worker, None)
+    return _resolve_reviewer(raw, worker, _CatalogSnapshot())
+
+
+def _resolve_pair(
+    worker_raw: str | None, reviewer_raw: str | None, snapshot: _CatalogSnapshot
+) -> tuple[HarnessSpec, HarnessSpec]:
+    worker = _resolve_worker(worker_raw, snapshot)
+    return worker, _resolve_reviewer(reviewer_raw, worker, snapshot)
+
+
+def resolve_worker_and_reviewer(
+    worker_raw: str | None = None, reviewer_raw: str | None = None
+) -> tuple[HarnessSpec, HarnessSpec]:
+    """Resolve both roles against one snapshot, including any live provider aliases."""
+    worker, reviewer = _resolve_pair(worker_raw, reviewer_raw, _CatalogSnapshot())
+    if worker.harness == reviewer.harness and worker.model == reviewer.model:
+        log(f"Warning: Worker ({worker.label}) and Reviewer ({reviewer.label}) use the same model.")
+    return worker, reviewer
+
+
+def resolve_standalone_reviewer(reviewer_raw: str | None = None) -> HarnessSpec:
+    """Use the same reference Worker as a run without --worker."""
+    selected = _reviewer_override(reviewer_raw)
+    if selected is not None:
+        return parse_harness_spec(selected)
+    return _resolve_pair(None, None, _CatalogSnapshot())[1]
