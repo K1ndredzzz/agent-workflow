@@ -48,6 +48,7 @@ class _Rework:
     pr_feedback: str | None
     feedback: str | None
     prior_findings: dict[str, list[str]] | None = None
+    last_reviewed_sha: str | None = None
     discovered_seen: set[str] = field(default_factory=set)
     discovered: list[str] = field(default_factory=list)
     last_verify: dict[str, Any] = field(default_factory=dict)
@@ -353,6 +354,7 @@ def _review_candidate(run: TicketRun, rework: _Rework, attempt: int, candidate_s
         run.baseline_std_dir,
         run.baseline_std_hashes,
         attempt,
+        prev_candidate_sha=rework.last_reviewed_sha,
         prior_findings=rework.prior_findings,
         pr_feedback=rework.pr_feedback,
         trace_sink=run.sessions,
@@ -410,6 +412,7 @@ def _run_rework_rounds(run: TicketRun, rework: _Rework) -> dict[str, Any]:
         if rework.last_review["passed"]:
             _checkpoint_reviewed_candidate(run, rework, attempt, candidate, worker_result)
             return _deliver_candidate(run)
+        rework.last_reviewed_sha = candidate
         _record_review_feedback(rework)
         log(f"{run.identifier} review FAILED on attempt {attempt}.")
 

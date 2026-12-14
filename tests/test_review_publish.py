@@ -385,6 +385,72 @@ Path("venv_cacert.pem").write_text("tampered")
             self.assertIn("Modified files outside declared `## Touches` (1/2): `src/creep.py`", spec_prompt)
             self.assertNotIn("outside declared `## Touches` (1/2): `src/allowed.py`", spec_prompt)
 
+    def test_two_axis_review_shares_scope_threat_boundaries_and_rework_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Test")
+            _git(repo, "config", "user.email", "test@example.invalid")
+            secret = "lin_api_" + "removedreworksecret1234"
+            (repo / "keep.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "fix.py").write_text(f"token = '{secret}'\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "base")
+            base = _git(repo, "rev-parse", "HEAD")
+
+            (repo / "keep.py").write_text("x = 2\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "round 1")
+            r1_sha = _git(repo, "rev-parse", "HEAD")
+
+            (repo / "fix.py").write_text("token = ''\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "round 2 rework")
+            r2_sha = _git(repo, "rev-parse", "HEAD")
+
+            brief_path = root / "brief.md"
+            brief_path.write_text("## Out of Scope\n- External CLI caches\n", encoding="utf-8")
+            brief_sha = process.sha256_file(brief_path)
+            std_dir = root / "std"
+            std_dir.mkdir()
+            adr_file = std_dir / "0001-threat.md"
+            adr_file.write_text("# Threat Model\n", encoding="utf-8")
+            std_hashes = {"0001-threat.md": process.sha256_file(adr_file)}
+            run_dir = root / "run"
+            self._install_reviewer()
+
+            res = review.run_two_axis_review(
+                harness.parse_harness_spec("agy:neon"),
+                repo,
+                run_dir,
+                base,
+                r2_sha,
+                brief_path,
+                brief_sha,
+                std_dir,
+                std_hashes,
+                2,
+                prev_candidate_sha=r1_sha,
+                prior_findings={"standards": ["Fix token handling"], "spec": ["Fix token handling"]},
+            )
+            self.assertTrue(res["passed"])
+            rework_patch = run_dir / "rework-r2.patch"
+            self.assertTrue(rework_patch.is_file())
+            rework_text = rework_patch.read_text(encoding="utf-8")
+            self.assertIn("fix.py", rework_text)
+            self.assertNotIn("keep.py", rework_text)
+            self.assertNotIn(secret, rework_text)
+            self.assertIn("<REDACTED_SECRET>", rework_text)
+
+            std_prompt = (run_dir / "prompt-standards-r2.md").read_text(encoding="utf-8")
+            spec_prompt = (run_dir / "prompt-spec-r2.md").read_text(encoding="utf-8")
+            self.assertIn(str(brief_path), std_prompt)
+            self.assertIn(str(rework_patch), std_prompt)
+            self.assertIn(str(std_dir), spec_prompt)
+            self.assertIn(str(rework_patch), spec_prompt)
+
 
 class TestPublish(IsolatedDispatchCase):
     def setUp(self) -> None:

@@ -90,12 +90,13 @@ def _write_review_diff(
     diff_patch_path: Path,
     *,
     block_added_secrets: bool,
+    attr_source: str | None = None,
 ) -> bool:
     # Standalone review blocks added secrets. Redact deleted secret lines before any review.
     diff_output = run_cmd(
         git_cmd(
             "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", f"{base_sha}..{candidate_sha}",
-            attr_source=base_sha,
+            attr_source=attr_source or base_sha,
         ),
         cwd=worktree,
         check=True,
@@ -132,10 +133,14 @@ def _review_artifact_hashes(
     auth_brief_sha256: str | None,
     baseline_std_dir: Path,
     baseline_std_hashes: dict[str, str],
+    *,
+    rework_patch_path: Path | None = None,
 ) -> dict[Path, str]:
     diff_patch_sha256 = sha256_file(diff_patch_path)
     artifact_hashes = {baseline_std_dir / rel: digest for rel, digest in baseline_std_hashes.items()}
     artifact_hashes[diff_patch_path] = diff_patch_sha256
+    if rework_patch_path is not None:
+        artifact_hashes[rework_patch_path] = sha256_file(rework_patch_path)
     if auth_brief_path is not None:
         if auth_brief_sha256 is None:
             raise RuntimeError("Missing digest for the authoritative review brief.")
@@ -247,6 +252,10 @@ def _build_review_prompts(
     baseline_std_hashes: dict[str, str],
     prior_findings: dict[str, list[str]] | None,
     pr_feedback: str | None,
+    *,
+    round_num: int = 1,
+    prev_candidate_sha: str | None = None,
+    rework_patch_path: Path | None = None,
 ) -> dict[str, str]:
     commits = run_cmd(
         git_cmd("log", f"{base_sha}..{candidate_sha}", "--oneline"), cwd=worktree, check=True, env_role="orchestrator"
@@ -265,15 +274,31 @@ def _build_review_prompts(
     spec_rubric = PRELOADED_REFS["spec"]
     prior_std = (prior_findings or {}).get("standards", [])
     prior_spec = (prior_findings or {}).get("spec", [])
+    rework_focus = (
+        f"Primary rework focus (Round {round_num}): inspect the incremental rework diff at `{rework_patch_path}` "
+        f"(`{prev_candidate_sha}..{candidate_sha}`) to verify prior findings and check only for regressions introduced by the rework; "
+        f"use `{diff_patch_path}` only for surrounding context."
+        if rework_patch_path and prev_candidate_sha
+        else ""
+    )
+    baseline_names = ", ".join(sorted(baseline_std_hashes)) or "(none)"
 
     std_lines = [
         "READ-ONLY CODE REVIEW — AXIS: STANDARDS.",
         "Do NOT create, edit, delete, or commit any files, do NOT run tests that write files, and do NOT spawn subagents.",
         "",
         f"Read the complete pre-generated candidate diff at `{diff_patch_path}` (commit range `{base_sha}..{candidate_sha}`).",
+        *([rework_focus] if rework_focus else []),
         f"Commits:\n{commits or '(none)'}",
         f"Diff stat:\n{diff_stat or '(empty)'}",
-        f"Immutable baseline standard snapshots live under `{baseline_std_dir}`: {', '.join(sorted(baseline_std_hashes)) or '(none)'}",
+        f"Immutable baseline standard snapshots live under `{baseline_std_dir}`: {baseline_names}",
+        *(
+            [
+                f"Immutable Ticket Brief scope reference (read ONLY for `## Out of Scope` and `## Authorized Gate/Test Changes` boundaries; stay strictly on the Standards axis): `{auth_brief_path}`."
+            ]
+            if auth_brief_path
+            else []
+        ),
         "",
         std_rubric.strip(),
     ]
@@ -287,9 +312,11 @@ def _build_review_prompts(
         "Do NOT create, edit, delete, or commit any files, do NOT run tests that write files, and do NOT spawn subagents.",
         "",
         f"Read the complete pre-generated candidate diff at `{diff_patch_path}` (commit range `{base_sha}..{candidate_sha}`).",
+        *([rework_focus] if rework_focus else []),
         f"Commits:\n{commits or '(none)'}",
         f"Diff stat:\n{diff_stat or '(empty)'}",
         f"Immutable authoritative Ticket Brief path: `{auth_brief_path}` (read ONLY this path, not any file inside `.dispatch/`).",
+        f"Immutable baseline threat-model and non-goal references under `{baseline_std_dir}` (read ONLY for active Threat Model / Non-Goals / CS-4 complexity boundaries; stay strictly on the Spec axis): {baseline_names}",
         *(["", *scope_telemetry] if scope_telemetry else []),
         "",
         spec_rubric.strip(),
@@ -425,6 +452,7 @@ def run_two_axis_review(
     baseline_std_hashes: dict[str, str],
     round_num: int,
     *,
+    prev_candidate_sha: str | None = None,
     prior_findings: dict[str, list[str]] | None = None,
     pr_feedback: str | None = None,
     trace_sink: list[dict[str, Any]] | None = None,
@@ -436,18 +464,32 @@ def run_two_axis_review(
     diff_redacted_for_review = _write_review_diff(
         worktree, base_sha, candidate_sha, diff_patch_path, block_added_secrets=block_added_secrets,
     )
+    rework_patch_path: Path | None = None
+    if prev_candidate_sha:
+        rework_patch_path = run_dir / f"rework-r{round_num}.patch"
+        diff_redacted_for_review = (
+            _write_review_diff(
+                worktree, prev_candidate_sha, candidate_sha, rework_patch_path,
+                block_added_secrets=False, attr_source=base_sha,
+            )
+            or diff_redacted_for_review
+        )
     artifact_hashes = _review_artifact_hashes(
         diff_patch_path, auth_brief_path, auth_brief_sha256, baseline_std_dir, baseline_std_hashes,
+        rework_patch_path=rework_patch_path,
     )
     _assert_review_artifacts_intact(artifact_hashes)
 
     prompts = _build_review_prompts(
         worktree, base_sha, candidate_sha, diff_patch_path, auth_brief_path,
         baseline_std_dir, baseline_std_hashes, prior_findings, pr_feedback,
+        round_num=round_num, prev_candidate_sha=prev_candidate_sha, rework_patch_path=rework_patch_path,
     )
-    attachments = {"standards": [diff_patch_path, *(baseline_std_dir / rel for rel in sorted(baseline_std_hashes))]}
+    baseline_files = [baseline_std_dir / rel for rel in sorted(baseline_std_hashes)]
+    patches = [diff_patch_path, *([rework_patch_path] if rework_patch_path else [])]
+    attachments = {"standards": [*patches, *baseline_files, *([auth_brief_path] if auth_brief_path else [])]}
     if auth_brief_path:
-        attachments["spec"] = [diff_patch_path, auth_brief_path]
+        attachments["spec"] = [*patches, auth_brief_path, *baseline_files]
 
     pre_review_untracked = _snapshot_review_setup_files(worktree, setup_files)
     standards_res, spec_res = _execute_review_axes(

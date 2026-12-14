@@ -193,3 +193,31 @@ class TestArchitecture(unittest.TestCase):
         except CycleError as exc:
             problems.append("CS-2 circular imports: " + " -> ".join(exc.args[1]))
         self.assertFalse(problems, "\n" + "\n".join(problems))
+
+    def test_agents_md_references_all_accepted_adrs(self) -> None:
+        agents_text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        missing: list[str] = []
+        for adr in sorted((REPO_ROOT / "docs" / "adr").glob("*.md")):
+            lines = adr.read_text(encoding="utf-8").splitlines()
+            if lines[:1] != ["---"]:
+                continue
+            end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+            frontmatter = lines[1:end] if end is not None else []
+            if any(line.strip() == "status: accepted" for line in frontmatter):
+                rel = adr.relative_to(REPO_ROOT).as_posix()
+                if rel not in agents_text:
+                    missing.append(rel)
+        self.assertEqual(
+            missing,
+            [],
+            f"AGENTS.md must link every accepted ADR under docs/adr/; add references for: {', '.join(missing)}",
+        )
+
+    def test_global_host_rules_stay_in_sync(self) -> None:
+        codex_rules = (REPO_ROOT / "codex" / "AGENTS.md").read_text(encoding="utf-8")
+        agy_rules = (REPO_ROOT / "agy" / "plugin" / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            codex_rules,
+            agy_rules,
+            "Global host rules drifted: keep codex/AGENTS.md and agy/plugin/rules/AGENTS.md identical.",
+        )
