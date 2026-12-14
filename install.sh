@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
+shopt -s extglob  # Strip all trailing slashes before appending .bak.
 
 ROOT="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")"
 TS="$(date +%Y%m%d-%H%M%S)"
 
 AGENT_SKILLS_DIR="${AGENT_SKILLS_DIR:-/root/.agent/skills}"
+AGENT_SKILLS_BACKUP_DIR="${AGENT_SKILLS_BACKUP_DIR:-${AGENT_SKILLS_DIR%%+(/)}.bak}"
 AGY_PLUGINS_DIR="${AGY_PLUGINS_DIR:-/root/.gemini/config/plugins}"
 AGY_PLUGINS_BACKUP_DIR="${AGY_PLUGINS_BACKUP_DIR:-$(dirname -- "$AGY_PLUGINS_DIR")/plugins.bak}"
 CODEX_SKILLS_DIR="${CODEX_SKILLS_DIR:-/root/.codex/skills}"
+CODEX_SKILLS_BACKUP_DIR="${CODEX_SKILLS_BACKUP_DIR:-${CODEX_SKILLS_DIR%%+(/)}.bak}"
 CODEX_AGENTS_MD="${CODEX_AGENTS_MD:-/root/.codex/AGENTS.md}"
 BIN_TARGET="${BIN_TARGET:-/usr/local/bin/agent-dispatch}"
 
-# Full designer roster for Antigravity
-AGENT_ROSTER=(grill spec slice dispatch diagnose research retro)
-# Execution/interactive roster for Codex (deliberately excludes orchestrator skills: dispatch, slice, spec)
-CODEX_ROSTER=(grill diagnose research retro)
+SKILL_ROSTER=(grill spec slice dispatch diagnose research retro handoff create-verify sharpen reframe bro in-your-own-words)
 
 sources=(
   "$ROOT/codex/AGENTS.md"
@@ -22,8 +22,8 @@ sources=(
   "$ROOT/agy/plugin/rules/AGENTS.md"
   "$ROOT/bin/agent-dispatch"
 )
-for s in "${AGENT_ROSTER[@]}"; do
-  sources+=("$ROOT/skills/$s/SKILL.md")
+for s in "${SKILL_ROSTER[@]}"; do
+  sources+=("$ROOT/skills/$s/SKILL.md" "$ROOT/skills/$s/agents/openai.yaml")
 done
 for src in "${sources[@]}"; do
   if [[ ! -f "$src" ]]; then
@@ -34,7 +34,7 @@ done
 
 mkdir -p -- "$AGENT_SKILLS_DIR" "$AGY_PLUGINS_DIR" "$CODEX_SKILLS_DIR" "$(dirname "$CODEX_AGENTS_MD")" "$(dirname "$BIN_TARGET")"
 if [[ "$CODEX_SKILLS_DIR" -ef "$AGENT_SKILLS_DIR" || "$CODEX_SKILLS_DIR" -ef "$ROOT/skills" ]]; then
-  echo "Codex worker skills require a separate directory from the full skill roster." >&2
+  echo "CODEX_SKILLS_DIR must be separate from AGENT_SKILLS_DIR and $ROOT/skills." >&2
   exit 1
 fi
 plugins_real="$(realpath -m -- "$AGY_PLUGINS_DIR")"
@@ -43,6 +43,40 @@ if [[ "$plugins_bak_real" = "$plugins_real" || "$plugins_bak_real" = "$plugins_r
   echo "AGY_PLUGINS_BACKUP_DIR must be outside AGY_PLUGINS_DIR ($AGY_PLUGINS_DIR)." >&2
   exit 1
 fi
+
+agent_real="$(realpath -m -- "$AGENT_SKILLS_DIR")"
+codex_real="$(realpath -m -- "$CODEX_SKILLS_DIR")"
+source_real="$(realpath -m -- "$ROOT/skills")"
+AGENT_SKILLS_BACKUP_DIR="$(realpath -m -- "$AGENT_SKILLS_BACKUP_DIR")"
+CODEX_SKILLS_BACKUP_DIR="$(realpath -m -- "$CODEX_SKILLS_BACKUP_DIR")"
+for key in AGENT_SKILLS_BACKUP_DIR CODEX_SKILLS_BACKUP_DIR; do
+  for root in "$agent_real" "$codex_real" "$source_real"; do
+    if [[ "${!key}" = "$root" || "${!key}" = "${root%/}/"* ]]; then
+      echo "$key must be outside the skill directory $root." >&2
+      exit 1
+    fi
+  done
+done
+
+# Check both hosts before moving any local skill. Clean installs need no backup storage.
+prepare_skill_backup() {
+  local skills_dir="$1" key="$2" s dst probe
+  local backup_dir="${!key}"
+  for s in "${SKILL_ROSTER[@]}"; do
+    dst="$skills_dir/$s"
+    if [[ ( -e "$dst" || -L "$dst" ) && ! "$dst" -ef "$ROOT/skills/$s" ]]; then
+      if ! mkdir -p -- "$backup_dir" || ! probe="$(mktemp -- "$backup_dir/.install.XXXXXX")"; then
+        echo "Cannot write skill backups in $backup_dir. Set $key to a writable directory." >&2
+        exit 1
+      fi
+      rm -- "$probe"
+      return
+    fi
+  done
+}
+
+prepare_skill_backup "$AGENT_SKILLS_DIR" AGENT_SKILLS_BACKUP_DIR
+prepare_skill_backup "$CODEX_SKILLS_DIR" CODEX_SKILLS_BACKUP_DIR
 
 link_managed() {
   local src="$1"
@@ -71,20 +105,9 @@ link_managed() {
   ln -sT -- "$src" "$dst"
 }
 
-# Remove only retired managed entries from the worker roster.
-for s in dispatch slice spec; do
-  entry="$CODEX_SKILLS_DIR/$s"
-  if [[ -L "$entry" && "$entry" -ef "$ROOT/skills/$s" ]]; then
-    rm -- "$entry"
-  fi
-done
-
-for s in "${AGENT_ROSTER[@]}"; do
-  link_managed "$ROOT/skills/$s" "$AGENT_SKILLS_DIR/$s"
-done
-
-for s in "${CODEX_ROSTER[@]}"; do
-  link_managed "$ROOT/skills/$s" "$CODEX_SKILLS_DIR/$s"
+for s in "${SKILL_ROSTER[@]}"; do
+  link_managed "$ROOT/skills/$s" "$AGENT_SKILLS_DIR/$s" "$AGENT_SKILLS_BACKUP_DIR"
+  link_managed "$ROOT/skills/$s" "$CODEX_SKILLS_DIR/$s" "$CODEX_SKILLS_BACKUP_DIR"
 done
 
 link_managed "$ROOT/agy/plugin" "$AGY_PLUGINS_DIR/agent-workflow" "$AGY_PLUGINS_BACKUP_DIR"
