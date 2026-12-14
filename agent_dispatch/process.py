@@ -222,6 +222,7 @@ def build_child_env(*, role: str = "child") -> dict[str, str]:
       - 'orchestrator': keeps Git/GH auth for push/PR, still drops LINEAR_API_KEY (GraphQL uses urllib directly).
       - 'codex': keeps CODEX_SUB2API_API_KEY for model inference, strips Linear/GH env & isolates GH/Git helpers.
       - 'child': for agy/opencode/pi/verify/setup; strips Linear/GH/Codex keys & isolates GH/Git helpers.
+      - 'probe': keeps Harness profiles for catalog discovery without writing to the dispatch cache.
     """
     env = os.environ.copy()
     local_bin = str(Path.home() / ".local" / "bin")
@@ -240,7 +241,9 @@ def build_child_env(*, role: str = "child") -> dict[str, str]:
     ):
         env.pop(var, None)
     for name in list(env):
-        if name.startswith(("GIT_CONFIG_", "GIT_TRACE", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")) or name in (
+        if role == "probe" and name.startswith("GIT_"):
+            env.pop(name)
+        elif name.startswith(("GIT_CONFIG_", "GIT_TRACE", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")) or name in (
             "GIT_SSH_COMMAND", "GIT_SSH", "GIT_CONFIG", "GIT_CURL_VERBOSE",
         ):
             env.pop(name)
@@ -248,7 +251,10 @@ def build_child_env(*, role: str = "child") -> dict[str, str]:
     if role != "codex":
         env.pop("CODEX_SUB2API_API_KEY", None)
 
-    gh_empty, sanitized_git = ensure_sanitized_gitconfig()
+    if role == "probe":
+        gh_empty = sanitized_git = Path(os.devnull)
+    else:
+        gh_empty, sanitized_git = ensure_sanitized_gitconfig()
     env["GH_CONFIG_DIR"] = str(gh_empty)
     env["GIT_CONFIG_GLOBAL"] = str(sanitized_git)
     env["GIT_TERMINAL_PROMPT"] = "0"

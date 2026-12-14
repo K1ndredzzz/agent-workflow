@@ -11,13 +11,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import pipeline
+from . import models, pipeline
 from .brief import classify_blockers, is_ready_for_frontier, parse_touches, touches_overlap
 from .config import _cache_root
 from .git_ops import canonical_repo_identity
-from .harness import HarnessSpec, default_reviewer_for, parse_harness_spec
+from .harness import HarnessSpec
 from .linear import LinearClient
-from .process import check_shutdown, is_shutdown_requested, kill_all_active_children, log, request_shutdown, sha256_text
+from .process import check_shutdown, is_shutdown_requested, kill_all_active_children, request_shutdown, sha256_text
 from .secrets import redact_secrets
 
 
@@ -137,10 +137,7 @@ def run_batch_safely(
     active_claimed_touches: set[str] | None = None,
     active_has_unscoped: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    worker = parse_harness_spec(args.worker)
-    reviewer = parse_harness_spec(args.reviewer) if args.reviewer else default_reviewer_for(worker)
-    if worker.vendor == reviewer.vendor:
-        log(f"Warning: worker ({worker.label}) and reviewer ({reviewer.label}) share vendor '{worker.vendor}'.")
+    worker, reviewer = models.resolve_worker_and_reviewer(args.worker, args.reviewer)
 
     wave, deferred = select_non_overlapping_wave(
         runnable,

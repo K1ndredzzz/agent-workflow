@@ -12,6 +12,11 @@ from . import commands
 from .process import check_shutdown, install_signal_handlers
 from .secrets import redact_secrets, safe_json
 
+_REVIEWER_HELP = (
+    "Reviewer Harness spec. Overrides AGENT_DISPATCH_REVIEWER. "
+    "The GPT-first default selects a different GPT family from the Worker when available."
+)
+
 
 def _positive_int(raw: str) -> int:
     val = int(raw)
@@ -30,8 +35,10 @@ def _rework_range_int(raw: str) -> int:
 def add_exec_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--repo", help="Target git repo path (default: current directory)")
     p.add_argument("--project", default=None, help="Explicit Linear project name or ID")
-    p.add_argument("--worker", default="codex:sol@xhigh", help="Worker harness spec (default: codex:sol@xhigh)")
-    p.add_argument("--reviewer", default=None, help="Reviewer harness spec (default: auto cross-vendor)")
+    p.add_argument("--worker", default=None, help=(
+        "Worker Harness spec. Overrides AGENT_DISPATCH_WORKER. The GPT-first default selects the latest GPT on Codex."
+    ))
+    p.add_argument("--reviewer", default=None, help=_REVIEWER_HELP)
     p.add_argument("--verify-cmd", default=None, help="Override deterministic verification command")
     p.add_argument("--setup-cmd", default=None, help="Override dependency bootstrap command for fresh worktree")
     p.add_argument("--max-rework", type=_rework_range_int, default=2, help="Max rework rounds after initial attempt (0..5, default: 2)")
@@ -87,9 +94,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--repo", default=None, help="Target git repo path")
     p_rev.add_argument("--base", default=None, help="Base ref to diff against (default: origin/<default>)")
     p_rev.add_argument("--issue", default=None, help="Optional Linear issue ID for Spec axis")
-    p_rev.add_argument("--reviewer", default="agy:neon", help="Reviewer harness spec (default: agy:neon)")
+    p_rev.add_argument("--reviewer", default=None, help=_REVIEWER_HELP)
     p_rev.add_argument("--review-timeout", type=_positive_int, default=1200, help="Review harness timeout seconds (default: 1200)")
     p_rev.set_defaults(func=commands.cmd_review)
+
+    p_models = sub.add_parser("models", help="List Harness catalogs and resolved GPT-first defaults")
+    p_models.add_argument("--repo", help="Optional repository path (catalogs are host-wide)")
+    p_models.set_defaults(func=commands.cmd_models)
 
     p_stat = sub.add_parser("status", help="Inspect Linear frontier, zombie runs, locks, and worktrees")
     p_stat.add_argument("--repo", default=None, help="Target git repo path")
