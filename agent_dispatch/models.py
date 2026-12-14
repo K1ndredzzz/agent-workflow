@@ -206,7 +206,7 @@ def _parse_harness_spec(raw: str, snapshot: _CatalogSnapshot) -> HarnessSpec:
         raise ValueError("Invalid harness effort. Use a printable token without whitespace or a leading hyphen.")
 
     aliases = config.HARNESS_ALIASES[harness]
-    if model in ("", "latest", "astra", "sol"):
+    if harness != "agy" and model in ("", "latest", "astra", "sol"):
         catalog = snapshot.gpt
         ranked = catalog.slugs
         if model in ("astra", "sol"):
@@ -221,7 +221,7 @@ def _parse_harness_spec(raw: str, snapshot: _CatalogSnapshot) -> HarnessSpec:
             key=lambda entry: (entry != default_model, entry),
             default=model,
         )
-        if not at and harness != "agy":
+        if not at:
             effort = "xhigh"
     else:
         model = aliases.get(model, model)

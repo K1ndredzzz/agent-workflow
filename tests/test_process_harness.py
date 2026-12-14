@@ -708,7 +708,11 @@ class TestHarness(IsolatedDispatchCase):
         w_pi = models.parse_harness_spec("pi:sol@high", discovered_gpt=ranked)
         self.assertEqual(w_pi.model, "sub2api/gpt-6.2-sol")
         self.assertEqual(w_pi.effort, "high")
-        self.assertEqual(models.parse_harness_spec("agy", discovered_gpt=ranked).label, "agy:gpt-6.3-astra")
+        bare_agy = models.parse_harness_spec("agy", discovered_gpt=ranked)
+        self.assertEqual((bare_agy.label, bare_agy.vendor), ("agy:gemini-4-neon-xhigh", "google"))
+
+    def test_isolated_case_does_not_expose_host_local_bin_harnesses(self) -> None:
+        self.assertNotIn("/usr/local/bin", os.environ["PATH"].split(os.pathsep))
 
     def test_reviewer_treats_dated_snapshots_as_part_of_the_base_family(self) -> None:
         ranked = ("gpt-4o", "gpt-4o-2024-08-06", "gpt-4.1")

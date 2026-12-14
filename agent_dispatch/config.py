@@ -105,6 +105,7 @@ DEFAULT_GPT_FALLBACK_MODELS = ("gpt-6.3-astra", "gpt-6.2-sol")
 HARNESS_ALIASES: dict[str, dict[str, str]] = {
     "codex": {},
     "agy": {
+        "": "gemini-4-neon-xhigh",
         "neon": "gemini-4-neon-xhigh",
         "neon-xhigh": "gemini-4-neon-xhigh",
         "neon-high": "gemini-4-neon-high",
@@ -117,7 +118,7 @@ HARNESS_ALIASES: dict[str, dict[str, str]] = {
         "argon": "gemini-4-argon-high",
         "hydrogen": "gemini-4-hydrogen-xhigh",
         "opus": "claude-opus-5-5-high",
-        "sonnet": "claude-sonnet-4-6",
+        "sonnet": "claude-sonnet-5-5-high",
     },
     "opencode": {},
     "pi": {},

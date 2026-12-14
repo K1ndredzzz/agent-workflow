@@ -216,7 +216,7 @@ class IsolatedDispatchCase(unittest.TestCase):
         self.sandbox = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.dict(os.environ, {
             "HOME": str(self.sandbox),
-            "PATH": os.defpath + ":/usr/local/bin",
+            "PATH": os.defpath,
             "LC_ALL": "C.UTF-8",
             "AGENT_DISPATCH_CACHE_ROOT": str(self.sandbox / "cache"),
             "AGENT_DISPATCH_LINEAR_URL": "http://127.0.0.1:1/graphql",
