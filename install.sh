@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
+shopt -s extglob  # Strip all trailing slashes before appending .bak.
 
 ROOT="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")"
 TS="$(date +%Y%m%d-%H%M%S)"
 
 AGENT_SKILLS_DIR="${AGENT_SKILLS_DIR:-/root/.agent/skills}"
-AGENT_SKILLS_BACKUP_DIR="${AGENT_SKILLS_BACKUP_DIR:-${AGENT_SKILLS_DIR}.bak}"
+AGENT_SKILLS_BACKUP_DIR="${AGENT_SKILLS_BACKUP_DIR:-${AGENT_SKILLS_DIR%%+(/)}.bak}"
 AGY_PLUGINS_DIR="${AGY_PLUGINS_DIR:-/root/.gemini/config/plugins}"
 AGY_PLUGINS_BACKUP_DIR="${AGY_PLUGINS_BACKUP_DIR:-$(dirname -- "$AGY_PLUGINS_DIR")/plugins.bak}"
 CODEX_SKILLS_DIR="${CODEX_SKILLS_DIR:-/root/.codex/skills}"
-CODEX_SKILLS_BACKUP_DIR="${CODEX_SKILLS_BACKUP_DIR:-${CODEX_SKILLS_DIR}.bak}"
+CODEX_SKILLS_BACKUP_DIR="${CODEX_SKILLS_BACKUP_DIR:-${CODEX_SKILLS_DIR%%+(/)}.bak}"
 CODEX_AGENTS_MD="${CODEX_AGENTS_MD:-/root/.codex/AGENTS.md}"
 BIN_TARGET="${BIN_TARGET:-/usr/local/bin/agent-dispatch}"
 

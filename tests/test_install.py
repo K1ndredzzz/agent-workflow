@@ -24,9 +24,14 @@ def metadata_lines(path: Path) -> list[str]:
     return [line for raw in lines if (line := re.sub(r"(^|\s)#.*", "", raw).rstrip())]
 
 
+def field_lines(lines: list[str], key: str) -> list[str]:
+    """Count duplicates even when a key has extra space before its colon."""
+    return [line for line in lines if line.partition(":")[0].rstrip() == key]
+
+
 class TestSkillMetadata(unittest.TestCase):
     def field(self, lines: list[str], key: str) -> str:
-        matches = [line for line in lines if line.startswith(f"{key}:")]
+        matches = field_lines(lines, key)
         self.assertEqual(len(matches), 1, f"Expected one {key} field")
         self.assertTrue(matches[0].startswith(f"{key}: "), matches[0])
         return matches[0].partition(":")[2].strip()
@@ -39,7 +44,9 @@ class TestSkillMetadata(unittest.TestCase):
                 self.assertIn("---", lines[1:])
                 fields = lines[1:lines.index("---", 1)]
                 self.assertEqual(self.field(fields, "name"), skill)
-                self.assertTrue(self.field(fields, "description").strip("\"' "))
+                description = self.field(fields, "description")
+                self.assertNotIn(description, {"null", "Null", "NULL", "~"})
+                self.assertTrue(description.strip("\"' \t"))
                 self.assertEqual(self.field(fields, "disable-model-invocation"), "true")
 
     def test_openai_policy_requires_explicit_invocation(self) -> None:
@@ -47,7 +54,7 @@ class TestSkillMetadata(unittest.TestCase):
             with self.subTest(skill=skill):
                 lines = metadata_lines(WORKFLOW_ROOT / "skills" / skill / "agents/openai.yaml")
                 self.assertNotIn("---", lines[1:])
-                self.assertEqual([line for line in lines if line.startswith("policy:")], ["policy:"])
+                self.assertEqual(field_lines(lines, "policy"), ["policy:"])
                 policy = []
                 for line in lines[lines.index("policy:") + 1:]:
                     if not line[0].isspace():
@@ -66,7 +73,7 @@ class TestInstall(IsolatedDispatchCase):
         self.agent = self.sandbox / "agent-skills"
         self.codex = self.sandbox / "codex-skills"
 
-    def install(self, **overrides: Path) -> subprocess.CompletedProcess[str]:
+    def install(self, **overrides: Path | str) -> subprocess.CompletedProcess[str]:
         env = dict(os.environ, AGENT_SKILLS_DIR=str(self.agent), CODEX_SKILLS_DIR=str(self.codex),
                    AGY_PLUGINS_DIR=str(self.sandbox / "agy-plugins"), CODEX_AGENTS_MD=str(self.sandbox / "AGENTS.md"),
                    BIN_TARGET=str(self.sandbox / "agent-dispatch"))
@@ -107,6 +114,16 @@ class TestInstall(IsolatedDispatchCase):
                     self.assertEqual((backups[0] / "SKILL.md").read_text(encoding="utf-8"), root.name)
                     self.assertEqual((root / "dispatch").resolve(), self.source / "skills/dispatch")
                     self.assertEqual({p.name for p in root.iterdir()}, set(SKILL_ROSTER))
+
+    def test_trailing_slashes_keep_default_backups_beside_skill_roots(self) -> None:
+        for key, suffix in (("AGENT_SKILLS_DIR", "/"), ("CODEX_SKILLS_DIR", "///")):
+            with self.subTest(key=key):
+                root = self.sandbox / key / "skills"
+                (root / "dispatch").mkdir(parents=True)
+                result = self.install(**{key: f"{root}{suffix}"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((root / "dispatch").resolve(), self.source / "skills/dispatch")
+                self.assertEqual(len(list((root.parent / "skills.bak").glob("dispatch.bak.*"))), 1)
 
     def test_unsafe_skill_backup_paths_fail_before_any_moves(self) -> None:
         for root in (self.agent, self.codex):
