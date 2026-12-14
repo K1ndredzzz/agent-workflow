@@ -1,16 +1,16 @@
 ---
 name: sharpen
-description: Rewrite a task with the sources, methods, and evidence an expert would use.
+description: "Make a task deeper, not bigger, then rewrite the prompt."
 disable-model-invocation: true
 ---
 
-# Sharpen
+I want a deeper version of this task, not a bigger one. Before rewriting it, do four things:
 
-Keep the user's goal, constraints, and deliverable. Use these four questions to deepen the task.
+1. Say what a top professional in this field would do here that I'm not asking for.
+2. Name the rawest material they would start from instead of what has already been digested for me.
+3. Name the specific methods and tools they would use.
+4. Say what, other than you or me, would show the result is right.
 
-1. What step would a top practitioner take that the user has yet to ask for?
-2. What is the rawest available source material? Look for original data, the implementation, a spec, or firsthand observations.
-3. Which concrete methods and tools fit this task, and where should they be applied?
-4. What independent external proof would check the result? State what a reference implementation, published benchmark, or outside measurement would validate.
+Then rewrite my prompt to ask for exactly that.
 
-Return a rewritten prompt that incorporates the strongest additions. Direct the agent to prototype choices that an experiment can settle and recommend an option based on the observed results. Leave choices about taste, priorities, or product trade-offs to the user.
+Have the rewritten prompt ask the agent to prototype any choice an experiment can settle and recommend an option based on what it observed. Leave product or preference choices that no experiment can settle for me to make.
